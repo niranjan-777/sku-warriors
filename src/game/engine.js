@@ -1,13 +1,15 @@
 import { ARENA_WIDTH, ARENA_HEIGHT, GROUND_Y, GRAVITY, EMPTY_INPUT } from './types';
-import { renderArenaBackground } from './themeRenderer';
-import { renderFighter, renderProjectile, renderEffectsAndPopups } from './fighterRenderer';
+import { ArenaScene3D } from './scene3d';
 import { soundEngine } from '../audio/soundEngine';
 
 export class FightEngine {
-  constructor(canvas, opts) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+  constructor(webglCanvas, overlayCanvas, opts) {
+    this.webglCanvas = webglCanvas;
+    this.overlayCanvas = overlayCanvas;
+    this.overlayCtx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
+
     this.fightersData = opts.fighters; // [p1Data, p2Data]
+    this.refereeData = opts.referee || null;
     this.theme = opts.theme;
     this.moves = opts.moves || [];
     this.vfx = opts.vfx || [];
@@ -21,6 +23,12 @@ export class FightEngine {
     this.onBanner = opts.onBanner || (() => {});
     this.onSendState = opts.onSendState || null;
     this.onSendEvent = opts.onSendEvent || null;
+
+    this.scene3d = new ArenaScene3D(webglCanvas, {
+      theme: this.theme,
+      fighters: this.fightersData,
+      referee: this.refereeData,
+    });
 
     this.running = false;
     this.rafId = null;
@@ -39,7 +47,7 @@ export class FightEngine {
     this.roundsToWin = Math.ceil(this.bestOf / 2);
     this.wins = [0, 0];
     this.phase = 'intro'; // intro | fighting | round_over | match_over
-    this.phaseTimer = 1.8;
+    this.phaseTimer = 1.9;
     this.timer = this.roundTimeMax;
 
     this.projectiles = [];
@@ -50,12 +58,27 @@ export class FightEngine {
     this.aiDecision = 'approach';
 
     this.fighters = [this.createFighterState(0), this.createFighterState(1)];
-    this.setBanner(`ROUND ${this.round}`, 'SKUCET SHOWDOWN', '#ffb703', 1.15);
+    this.referee = {
+      x: ARENA_WIDTH / 2,
+      state: 'ref_intro',
+      stateTimer: 1.9,
+      yaw: 0,
+      lookYaw: 0,
+      winnerDir: -1,
+    };
+
+    this.setBanner(`ROUND ${this.round}`, 'SKUCET 3D SHOWDOWN', '#ffb703', 1.15);
     this.emitEvent({ type: 'round_intro', round: this.round });
     soundEngine.playSfx('round');
+
+    if (this.refereeData?.enabled !== false) {
+      setTimeout(() => {
+        if (this.running) soundEngine.triggerFighterEvent(this.refereeData, 'round_start');
+      }, 160);
+    }
     setTimeout(() => {
       if (this.running) soundEngine.triggerFighterEvent(this.fightersData[0], 'intro');
-    }, 380);
+    }, 620);
   }
 
   createFighterState(slot) {
@@ -63,7 +86,7 @@ export class FightEngine {
     const maxHp = Math.round((data.stats?.hp || 100) * 1.45);
     return {
       slot,
-      x: slot === 0 ? 320 : 960,
+      x: slot === 0 ? 340 : 940,
       y: GROUND_Y,
       vx: 0,
       vy: 0,
@@ -71,7 +94,7 @@ export class FightEngine {
       hp: maxHp,
       maxHp,
       meter: 25,
-      state: 'idle', // idle | walk | jump | crouch | block | light | heavy | signature | super | hit | ko | win
+      state: 'idle',
       stateTimer: 0,
       attackHit: false,
       sigCooldown: 0,
@@ -111,7 +134,10 @@ export class FightEngine {
   handleRemoteEvent(evt) {
     if (!evt) return;
     if (evt.type === 'sfx') soundEngine.playSfx(evt.sfx);
-    if (evt.type === 'voice') soundEngine.triggerFighterEvent(this.fightersData[evt.slot], evt.eventId);
+    if (evt.type === 'voice') {
+      if (evt.slot === 'referee') soundEngine.triggerFighterEvent(this.refereeData, evt.eventId);
+      else soundEngine.triggerFighterEvent(this.fightersData[evt.slot], evt.eventId);
+    }
     if (evt.type === 'banner') this.setBanner(evt.title, evt.subtitle, evt.color, evt.duration || 1.2);
     if (evt.type === 'particles') this.spawnParticles(evt.x, evt.y, evt.color, evt.count || 14);
     if (evt.type === 'popup') this.spawnPopup(evt.x, evt.y, evt.text, evt.color, evt.size || 28);
@@ -129,6 +155,9 @@ export class FightEngine {
       ...this.fighters[idx],
       ...sf,
     }));
+    if (snap.referee) {
+      this.referee = { ...this.referee, ...snap.referee };
+    }
     this.projectiles = snap.projectiles || [];
     this.pushHud();
   }
@@ -148,7 +177,7 @@ export class FightEngine {
       this.lastTs = ts;
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
       this.tick(dt);
-      this.render();
+      this.render(dt);
       this.rafId = requestAnimationFrame(loop);
     };
     this.rafId = requestAnimationFrame(loop);
@@ -158,11 +187,20 @@ export class FightEngine {
     this.running = false;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this.rafId = null;
+    this.scene3d?.dispose();
   }
 
   resetRound() {
     this.round += 1;
     this.fighters = [this.createFighterState(0), this.createFighterState(1)];
+    this.referee = {
+      x: ARENA_WIDTH / 2,
+      state: 'ref_intro',
+      stateTimer: 1.6,
+      yaw: 0,
+      lookYaw: 0,
+      winnerDir: -1,
+    };
     this.projectiles = [];
     this.particles = [];
     this.popups = [];
@@ -177,6 +215,7 @@ export class FightEngine {
     this.emitEvent({ type: 'banner', title, subtitle: 'READY?', color: '#ffb703', duration: 1.1 });
     this.emitEvent({ type: 'sfx', sfx: 'round' });
     soundEngine.playSfx('round');
+
     const speakerSlot = this.round % 2 === 1 ? 0 : 1;
     soundEngine.triggerFighterEvent(this.fightersData[speakerSlot], 'intro');
     this.emitEvent({ type: 'voice', slot: speakerSlot, eventId: 'intro' });
@@ -192,7 +231,7 @@ export class FightEngine {
         y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd - 90,
-        size: 3 + Math.random() * 6,
+        size: 4 + Math.random() * 7,
         color,
         life: 0.25 + Math.random() * 0.35,
         maxLife: 0.6,
@@ -211,6 +250,40 @@ export class FightEngine {
       life: 0.9,
       maxLife: 0.9,
     });
+  }
+
+  updateReferee(dt) {
+    if (!this.refereeData || this.refereeData.enabled === false) return;
+    const r = this.referee;
+    const midX = (this.fighters[0].x + this.fighters[1].x) * 0.5;
+    const targetX = Math.max(260, Math.min(ARENA_WIDTH - 260, midX));
+
+    if (this.phase === 'intro') {
+      r.state = 'ref_intro';
+      r.x += (ARENA_WIDTH / 2 - r.x) * Math.min(1, dt * 5);
+      r.yaw = 0;
+      return;
+    }
+
+    if (r.stateTimer > 0) {
+      r.stateTimer -= dt;
+      return;
+    }
+
+    if (this.phase === 'round_over' || this.phase === 'match_over') {
+      r.state = 'ref_point_winner';
+      return;
+    }
+
+    const dx = targetX - r.x;
+    if (Math.abs(dx) > 22) {
+      r.x += Math.sign(dx) * Math.min(Math.abs(dx), 230 * dt);
+      r.state = 'ref_walk';
+      r.lookYaw = Math.max(-0.35, Math.min(0.35, dx * 0.002));
+    } else {
+      r.state = 'ref_idle';
+      r.lookYaw = Math.sin(this.time * 2) * 0.14;
+    }
   }
 
   updateAi(dt) {
@@ -333,10 +406,22 @@ export class FightEngine {
     this.fighters[winnerSlot].state = 'win';
     this.wins[winnerSlot] += 1;
 
+    // Referee blows whistle, waves arms for KO, then points to the winning fighter!
+    this.referee.state = 'ref_ko_wave';
+    this.referee.stateTimer = 0.95;
+    this.referee.winnerDir = this.fighters[winnerSlot].x < this.referee.x ? -1 : 1;
+
     this.hitstop = 0.14;
     this.shake = this.screenShakeEnabled ? 22 : 0;
     soundEngine.playSfx('ko');
+    soundEngine.playSfx('whistle');
     this.emitEvent({ type: 'sfx', sfx: 'ko' });
+    this.emitEvent({ type: 'sfx', sfx: 'whistle' });
+
+    if (this.refereeData?.enabled !== false) {
+      soundEngine.triggerFighterEvent(this.refereeData, 'ko_call');
+      this.emitEvent({ type: 'voice', slot: 'referee', eventId: 'ko_call' });
+    }
 
     const winnerName = this.fightersData[winnerSlot].name;
     this.setBanner(reason, `${winnerName} WINS ROUND ${this.round}!`, '#ff006e', 2.0);
@@ -345,7 +430,7 @@ export class FightEngine {
     setTimeout(() => {
       if (!this.running) return;
       soundEngine.triggerFighterEvent(this.fightersData[winnerSlot], 'win');
-    }, 350);
+    }, 680);
 
     if (this.wins[winnerSlot] >= this.roundsToWin) {
       this.phase = 'match_over';
@@ -361,7 +446,7 @@ export class FightEngine {
       }, 2200);
     } else {
       this.phase = 'round_over';
-      this.phaseTimer = 2.5;
+      this.phaseTimer = 2.6;
     }
     this.pushHud();
   }
@@ -468,7 +553,6 @@ export class FightEngine {
       if (f.comboTimer <= 0) f.combo = 0;
     }
 
-    // Face opponent unless locked in attack/ko
     if (['idle', 'walk', 'crouch', 'block', 'jump'].includes(f.state)) {
       f.facing = opp.x >= f.x ? 1 : -1;
     }
@@ -477,7 +561,6 @@ export class FightEngine {
       this.phase === 'fighting' &&
       !['hit', 'ko', 'win', 'light', 'heavy', 'signature', 'super'].includes(f.state);
 
-    // State timer countdown
     if (f.stateTimer > 0) {
       f.stateTimer -= dt;
       if (f.stateTimer <= 0 && !['ko', 'win'].includes(f.state)) {
@@ -488,7 +571,6 @@ export class FightEngine {
     const speed = 335 + (data.stats?.speed || 80) * 2.1;
 
     if (canAct) {
-      // Fresh key presses
       const pressedLight = inp.light && !prev.light;
       const pressedHeavy = inp.heavy && !prev.heavy;
       const pressedSig = inp.signature && !prev.signature;
@@ -500,8 +582,13 @@ export class FightEngine {
         f.state = 'super';
         f.stateTimer = 0.65;
         f.vx = 0;
-        this.superFlash = 0.52;
+        this.superFlash = 0.55;
         this.hitstop = 0.14;
+
+        // Referee reacts shocked in 3D!
+        this.referee.state = 'ref_react';
+        this.referee.stateTimer = 0.85;
+
         const callText = superMove?.callText || 'SUPER MOVE!';
         this.setBanner(callText, data.name.toUpperCase(), data.auraColor || '#ffb703', 1.25);
         this.emitEvent({ type: 'banner', title: callText, subtitle: data.name.toUpperCase(), color: data.auraColor || '#ffb703', duration: 1.25 });
@@ -558,9 +645,8 @@ export class FightEngine {
       f.vx *= Math.pow(0.06, dt);
     }
 
-    // Melee hit detection during active frames
     if ((f.state === 'light' || f.state === 'heavy') && !f.attackHit && f.stateTimer < (f.state === 'heavy' ? 0.22 : 0.13)) {
-      const reach = f.state === 'heavy' ? 148 : 118;
+      const reach = f.state === 'heavy' ? 152 : 122;
       const distX = Math.abs(opp.x - f.x);
       const distY = Math.abs(opp.y - f.y);
       const facingCorrect = (opp.x - f.x) * f.facing >= -24;
@@ -577,7 +663,6 @@ export class FightEngine {
       }
     }
 
-    // Integrate physics
     f.vy += GRAVITY * dt;
     f.x += f.vx * dt;
     f.y += f.vy * dt;
@@ -588,8 +673,7 @@ export class FightEngine {
       if (f.state === 'jump') f.state = 'idle';
     }
 
-    // Keep inside SKUCET corridor boundaries
-    f.x = Math.max(82, Math.min(ARENA_WIDTH - 82, f.x));
+    f.x = Math.max(90, Math.min(ARENA_WIDTH - 90, f.x));
     this.prevInputs[slot] = { ...inp };
   }
 
@@ -597,14 +681,14 @@ export class FightEngine {
     const a = this.fighters[0];
     const b = this.fighters[1];
     if (a.state === 'ko' || b.state === 'ko') return;
-    const minSep = 74;
+    const minSep = 82;
     const dx = b.x - a.x;
     const dy = Math.abs(b.y - a.y);
     if (Math.abs(dx) < minSep && dy < 110) {
       const push = (minSep - Math.abs(dx)) / 2;
       const dir = dx >= 0 ? 1 : -1;
-      a.x = Math.max(82, a.x - dir * push);
-      b.x = Math.min(ARENA_WIDTH - 82, b.x + dir * push);
+      a.x = Math.max(90, a.x - dir * push);
+      b.x = Math.min(ARENA_WIDTH - 90, b.x + dir * push);
     }
   }
 
@@ -663,11 +747,9 @@ export class FightEngine {
     this.shake = Math.max(0, this.shake - dt * 52);
     this.superFlash = Math.max(0, this.superFlash - dt);
 
-    // Smooth camera tracking midpoint between fighters
     const mid = (this.fighters[0].x + this.fighters[1].x) / 2 - ARENA_WIDTH / 2;
     this.camX += (mid - this.camX) * Math.min(1, dt * 6);
 
-    // Guest only animates local particles & renders synced snapshots
     if (this.mode === 'online_guest') {
       this.updateEffects(dt);
       return;
@@ -683,6 +765,14 @@ export class FightEngine {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         this.phase = 'fighting';
+        this.referee.state = 'ref_fight_chop';
+        this.referee.stateTimer = 0.65;
+        soundEngine.playSfx('whistle');
+        this.emitEvent({ type: 'sfx', sfx: 'whistle' });
+        if (this.refereeData?.enabled !== false) {
+          soundEngine.triggerFighterEvent(this.refereeData, 'fight_call');
+          this.emitEvent({ type: 'voice', slot: 'referee', eventId: 'fight_call' });
+        }
         this.setBanner('FIGHT!', 'లెట్స్ గో!', '#00f5d4', 0.8);
         this.emitEvent({ type: 'banner', title: 'FIGHT!', subtitle: 'లెట్స్ గో!', color: '#00f5d4', duration: 0.8 });
       }
@@ -705,17 +795,16 @@ export class FightEngine {
     this.updateFighter(0, dt);
     this.updateFighter(1, dt);
     this.resolveBodyPush();
+    this.updateReferee(dt);
     this.updateProjectiles(dt);
     this.updateEffects(dt);
 
-    // Push React HUD updates ~15x/sec (keeps React ultra lightweight)
     this.hudAccumulator += dt;
     if (this.hudAccumulator >= 0.066) {
       this.hudAccumulator = 0;
       this.pushHud();
     }
 
-    // Online Host streams authoritative snapshots ~24x/sec
     if (this.mode === 'online_host' && this.onSendState) {
       this.netAccumulator += dt;
       if (this.netAccumulator >= 0.04) {
@@ -727,6 +816,12 @@ export class FightEngine {
           phase: this.phase,
           superFlash: this.superFlash,
           shake: this.shake,
+          referee: {
+            x: Math.round(this.referee.x),
+            state: this.referee.state,
+            lookYaw: this.referee.lookYaw,
+            winnerDir: this.referee.winnerDir,
+          },
           fighters: this.fighters.map((f) => ({
             slot: f.slot,
             x: Math.round(f.x),
@@ -775,40 +870,39 @@ export class FightEngine {
     });
   }
 
-  render() {
-    const ctx = this.ctx;
-    ctx.save();
-
-    if (this.shake > 0.5) {
-      const sx = (Math.random() - 0.5) * this.shake;
-      const sy = (Math.random() - 0.5) * this.shake;
-      ctx.translate(sx, sy);
-    }
-
-    renderArenaBackground(ctx, this.theme, this.time, this.camX);
-
-    // Super move dramatic dim flash
-    if (this.superFlash > 0) {
-      ctx.fillStyle = `rgba(10, 6, 24, ${Math.min(0.68, this.superFlash * 1.4)})`;
-      ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-    }
-
-    // Draw fighters (attacker on top)
-    const order = this.fighters[0].state === 'super' || this.fighters[0].state === 'heavy'
-      ? [1, 0]
-      : [0, 1];
-    order.forEach((slot) => {
-      renderFighter(ctx, this.fighters[slot], this.fightersData[slot], this.time);
+  render(dt) {
+    // 1. Render full 3D Stage, 3D Fighters, 3D Referee & 3D VFX
+    this.scene3d.renderFrame({
+      time: this.time,
+      dt,
+      camX: this.camX,
+      shake: this.shake,
+      superFlash: this.superFlash,
+      fighters: this.fighters,
+      referee: this.referee,
+      projectiles: this.projectiles,
+      particles: this.particles,
     });
 
-    // Draw projectiles & beams
-    for (let i = 0; i < this.projectiles.length; i += 1) {
-      renderProjectile(ctx, this.projectiles[i], this.time);
+    // 2. Render crisp floating 2D damage & callout numbers projected from 3D world space
+    if (this.overlayCtx) {
+      const ctx = this.overlayCtx;
+      ctx.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+      for (let i = 0; i < this.popups.length; i += 1) {
+        const pop = this.popups[i];
+        const pos = this.scene3d.projectToOverlay(pop.x, pop.y);
+        const alpha = Math.min(1, (pop.life / pop.maxLife) * 1.4);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `900 ${pop.size || 30}px "Bungee", "Chakra Petch", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#0d0b14';
+        ctx.strokeText(pop.text, pos.x, pos.y);
+        ctx.fillStyle = pop.color || '#ffb703';
+        ctx.fillText(pop.text, pos.x, pos.y);
+        ctx.restore();
+      }
     }
-
-    // Draw hit sparks & floating numbers
-    renderEffectsAndPopups(ctx, this.particles, this.popups);
-
-    ctx.restore();
   }
 }

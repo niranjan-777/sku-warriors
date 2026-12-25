@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Users,
+  UserCheck,
   Image as ImageIcon,
   Zap,
   Sparkles,
@@ -15,9 +16,15 @@ import {
   Save,
   ArrowLeft,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import {
   AUDIO_EVENTS,
+  REFEREE_AUDIO_EVENTS,
+  BODY_BUILDS,
+  FACE_SHAPES,
+  HAIR_STYLES,
+  FACIAL_HAIR_STYLES,
   OUTFIT_STYLES,
   ACCESSORY_OPTIONS,
   PROP_OPTIONS,
@@ -28,9 +35,11 @@ import {
   compressImageFile,
   readAudioFileAsDataUrl,
   exportCmsJson,
+  normalizeCmsData,
 } from '../data/storage';
 import { soundEngine } from '../audio/soundEngine';
 import ArenaPreviewCanvas from './ArenaPreviewCanvas';
+import Avatar3DPreview from './Avatar3DPreview';
 import FighterAvatar from './FighterAvatar';
 
 function newBlankFighter(moves) {
@@ -38,21 +47,29 @@ function newBlankFighter(moves) {
   const sup = moves.find((m) => m.type === 'super')?.id || '';
   return {
     id: `fighter-${Date.now()}`,
-    name: 'New Warrior',
-    nickname: 'Campus Fighter',
+    name: 'New 3D Warrior',
+    nickname: 'Campus Brawler',
     dept: 'CSE • A-Block',
-    bio: 'Custom fighter created in SKU Warriors CMS Studio.',
+    bio: 'Custom 3D warrior sculpted in SKU Warriors Developer Studio.',
     catchphrase: 'రెడీ నా? ఫైట్ స్టార్ట్!',
-    photoUrl: '',
-    skinColor: '#d4956a',
-    hairColor: '#1b1414',
+    build: 'athletic',
+    heightScale: 1.0,
+    faceShape: 'chiseled',
+    hairStyle: 'spiky',
+    facialHair: 'stubble',
+    eyeColor: '#241811',
+    skinColor: '#c9885c',
+    hairColor: '#161214',
     primaryColor: '#e63946',
     secondaryColor: '#ffb703',
-    accentColor: '#1d3557',
+    accentColor: '#f8fafc',
+    pantsColor: '#1e293b',
+    shoeColor: '#f8fafc',
     auraColor: '#00f5d4',
-    outfit: 'hoodie',
+    outfit: 'varsity',
     accessory: 'shades',
-    prop: 'chappal',
+    prop: 'cricket',
+    glbUrl: '',
     stats: { hp: 100, power: 82, speed: 84, defense: 76 },
     signatureMoveId: sig,
     superMoveId: sup,
@@ -99,12 +116,15 @@ function newBlankTheme() {
   };
 }
 
-export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
+export default function CmsStudio({ cms, onUpdateCms, onResetCms, onLockDev, onBack }) {
   const [tab, setTab] = useState('fighters');
   const [selectedFighterId, setSelectedFighterId] = useState(cms.fighters[0]?.id);
   const [selectedThemeId, setSelectedThemeId] = useState(cms.themes[0]?.id);
   const [selectedMoveId, setSelectedMoveId] = useState(cms.moves[0]?.id);
   const [selectedVfxId, setSelectedVfxId] = useState(cms.vfx[0]?.id);
+  const [fighterPreviewAnim, setFighterPreviewAnim] = useState('idle');
+  const [refPreviewAnim, setRefPreviewAnim] = useState('ref_idle');
+  const [autoRotate3D, setAutoRotate3D] = useState(false);
   const [notice, setNotice] = useState('');
   const [testPhrase, setTestPhrase] = useState('ఎస్‌కేయూ వారియర్స్ కు స్వాగతం! తగ్గేదే లే!');
   const [voices, setVoices] = useState([]);
@@ -122,6 +142,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
   };
 
   const fighter = cms.fighters.find((f) => f.id === selectedFighterId) || cms.fighters[0];
+  const referee = cms.referee;
   const theme = cms.themes.find((t) => t.id === selectedThemeId) || cms.themes[0];
   const move = cms.moves.find((m) => m.id === selectedMoveId) || cms.moves[0];
   const vfx = cms.vfx.find((v) => v.id === selectedVfxId) || cms.vfx[0];
@@ -164,18 +185,6 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
     });
   };
 
-  const handleFighterPhotoUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await compressImageFile(file, 320, 320, 0.86);
-      updateFighterField({ photoUrl: dataUrl });
-      flash('Character photo uploaded & cropped!');
-    } catch (err) {
-      flash(`⚠️ ${err.message}`);
-    }
-  };
-
   const handleFighterAudioUpload = async (eventId, e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -183,6 +192,41 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
       const url = await readAudioFileAsDataUrl(file);
       updateFighterAudio(eventId, { audioUrl: url, mode: 'audio' });
       flash(`Audio uploaded for "${eventId}"!`);
+    } catch (err) {
+      flash(`⚠️ ${err.message}`);
+    }
+  };
+
+  const updateRefereeField = (patch) => {
+    mutate((draft) => {
+      draft.referee = { ...draft.referee, ...patch };
+      return draft;
+    });
+  };
+
+  const updateRefereeAudio = (eventId, patch) => {
+    mutate((draft) => {
+      draft.referee.audio = draft.referee.audio || {};
+      draft.referee.audio[eventId] = {
+        mode: 'tts',
+        ttsText: '',
+        audioUrl: '',
+        voiceRate: 1.0,
+        voicePitch: 1.0,
+        ...(draft.referee.audio[eventId] || {}),
+        ...patch,
+      };
+      return draft;
+    });
+  };
+
+  const handleRefereeAudioUpload = async (eventId, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const url = await readAudioFileAsDataUrl(file);
+      updateRefereeAudio(eventId, { audioUrl: url, mode: 'audio' });
+      flash(`Referee audio uploaded for "${eventId}"!`);
     } catch (err) {
       flash(`⚠️ ${err.message}`);
     }
@@ -203,7 +247,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
     try {
       const dataUrl = await compressImageFile(file, 1152, 648, 0.82);
       updateThemeField({ photoUrl: dataUrl, kind: 'photo' });
-      flash('Background photo transformed into an animated arena!');
+      flash('Background photo transformed into a 3D animated arena!');
     } catch (err) {
       flash(`⚠️ ${err.message}`);
     }
@@ -235,13 +279,14 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
       try {
         const parsed = JSON.parse(reader.result);
         if (!Array.isArray(parsed.fighters) || !Array.isArray(parsed.themes)) {
-          flash('⚠️ Invalid CMS JSON format.');
+          flash('⚠️ Invalid game-data JSON format.');
           return;
         }
-        onUpdateCms(parsed);
-        if (parsed.fighters[0]) setSelectedFighterId(parsed.fighters[0].id);
-        if (parsed.themes[0]) setSelectedThemeId(parsed.themes[0].id);
-        flash('CMS backup imported successfully!');
+        const clean = normalizeCmsData(parsed);
+        onUpdateCms(clean);
+        if (clean.fighters[0]) setSelectedFighterId(clean.fighters[0].id);
+        if (clean.themes[0]) setSelectedThemeId(clean.themes[0].id);
+        flash('Developer game-data.json imported successfully!');
       } catch {
         flash('⚠️ Could not parse JSON file.');
       }
@@ -250,54 +295,209 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
   };
 
   const tabs = [
-    { id: 'fighters', label: 'Characters & Audio', icon: Users },
-    { id: 'themes', label: 'SKUCET Themes & Photo FX', icon: ImageIcon },
+    { id: 'fighters', label: '3D Fighter Avatars', icon: Users },
+    { id: 'referee', label: '3D Referee Avatar', icon: UserCheck },
+    { id: 'themes', label: 'SKUCET 3D Arenas', icon: ImageIcon },
     { id: 'moves', label: 'Signatures & Supers', icon: Zap },
-    { id: 'vfx', label: 'VFX Effects', icon: Sparkles },
-    { id: 'settings', label: 'Settings & Telugu TTS', icon: Settings },
+    { id: 'vfx', label: '3D VFX Effects', icon: Sparkles },
+    { id: 'settings', label: 'Publish & Security', icon: Settings },
   ];
 
   const teluguVoices = voices.filter((v) => /te[-_]?in|telugu/i.test(`${v.lang} ${v.name}`));
 
+  const renderSculptControls = (entity, onPatch, includeAura = true) => (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div>
+          <label className="text-[10px] font-bold uppercase text-cyan-300">3D Body Build</label>
+          <select
+            value={entity.build || 'athletic'}
+            onChange={(e) => onPatch({ build: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {BODY_BUILDS.map((b) => (
+              <option key={b.id} value={b.id}>{b.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-cyan-300">3D Face Sculpt</label>
+          <select
+            value={entity.faceShape || 'chiseled'}
+            onChange={(e) => onPatch({ faceShape: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {FACE_SHAPES.map((f) => (
+              <option key={f.id} value={f.id}>{f.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-sku-ink/80 px-3 py-1.5">
+          <div className="flex justify-between text-[10px] font-bold uppercase text-white/70">
+            <span>Height Scale</span>
+            <span className="text-sku-gold">{Number(entity.heightScale || 1.0).toFixed(2)}x</span>
+          </div>
+          <input
+            type="range"
+            min="0.88"
+            max="1.15"
+            step="0.01"
+            value={entity.heightScale || 1.0}
+            onChange={(e) => onPatch({ heightScale: Number(e.target.value) })}
+            className="mt-1.5 w-full accent-amber-400"
+          />
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-white/60">3D Hairstyle</label>
+          <select
+            value={entity.hairStyle || 'spiky'}
+            onChange={(e) => onPatch({ hairStyle: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {HAIR_STYLES.map((h) => (
+              <option key={h.id} value={h.id}>{h.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-white/60">3D Beard / Mustache</label>
+          <select
+            value={entity.facialHair || 'none'}
+            onChange={(e) => onPatch({ facialHair: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {FACIAL_HAIR_STYLES.map((fh) => (
+              <option key={fh.id} value={fh.id}>{fh.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-sku-gold">3D Outfit / Kit</label>
+          <select
+            value={entity.outfit || 'varsity'}
+            onChange={(e) => onPatch({ outfit: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-sku-gold/40 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {OUTFIT_STYLES.map((o) => (
+              <option key={o.id} value={o.id}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-white/60">3D Headwear / Eyewear</label>
+          <select
+            value={entity.accessory || 'none'}
+            onChange={(e) => onPatch({ accessory: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {ACCESSORY_OPTIONS.map((a) => (
+              <option key={a.id} value={a.id}>{a.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-white/60">3D Hand Prop / Weapon</label>
+          <select
+            value={entity.prop || 'none'}
+            onChange={(e) => onPatch({ prop: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+          >
+            {PROP_OPTIONS.map((p) => (
+              <option key={p.id} value={p.id}>{p.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-[10px] font-bold uppercase text-white/60">Optional Custom 3D .GLB URL</label>
+          <input
+            value={entity.glbUrl || ''}
+            onChange={(e) => onPatch({ glbUrl: e.target.value })}
+            placeholder="https://.../character.glb (optional)"
+            className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-xs text-cyan-200"
+          />
+        </div>
+      </div>
+
+      {/* PBR Color Swatches */}
+      <div className="flex flex-wrap gap-2.5">
+        {[
+          ['skinColor', 'Skin Tone'],
+          ['hairColor', 'Hair / Beard'],
+          ['eyeColor', 'Eyes'],
+          ['primaryColor', 'Outfit Top'],
+          ['secondaryColor', 'Trim / Vest'],
+          ['accentColor', 'Belt / Accent'],
+          ['pantsColor', 'Trousers'],
+          ['shoeColor', 'Shoes'],
+          ...(includeAura ? [['auraColor', 'Super Aura']] : []),
+        ].map(([field, label]) => (
+          <label
+            key={field}
+            className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-sku-ink px-2.5 py-1.5 text-xs font-semibold"
+          >
+            <input
+              type="color"
+              value={entity[field] || '#ffb703'}
+              onChange={(e) => onPatch({ [field]: e.target.value })}
+              className="h-6 w-7 cursor-pointer rounded bg-transparent"
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6">
-      {/* Studio Header */}
+      {/* Developer Studio Header */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button onClick={onBack} className="btn-arcade-dark px-3 py-2 text-xs">
-            <ArrowLeft className="h-4 w-4" /> Back
+            <ArrowLeft className="h-4 w-4" /> Test Game
           </button>
           <div>
-            <h1 className="font-display text-2xl text-cyan-300 text-stroke sm:text-3xl">
-              Developer CMS Studio
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-2xl text-cyan-300 text-stroke sm:text-3xl">
+                Developer 3D Avatar Studio
+              </h1>
+              <span className="rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-cyan-300">
+                Dev Only
+              </span>
+            </div>
             <p className="text-xs text-white/70">
-              Create & edit characters, upload SKUCET corridor photos into animated themes, add moves/VFX & Telugu TTS.
+              Sculpt FightKaro-style 3D Fighter Avatars, customize the 3D Referee, build SKUCET 3D Arenas & Telugu voices.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => exportCmsJson(cms)}
-            className="btn-arcade-dark py-2 text-xs"
+            onClick={() => {
+              exportCmsJson(cms, 'game-data.json');
+              flash('Downloaded game-data.json! Place in public/game-data.json to publish to GitHub.');
+            }}
+            className="btn-arcade-gold py-2 text-xs"
           >
-            <Download className="h-3.5 w-3.5 text-sku-gold" /> Export JSON
+            <Download className="h-3.5 w-3.5" /> Publish game-data.json
           </button>
           <label className="btn-arcade-dark cursor-pointer py-2 text-xs">
             <Upload className="h-3.5 w-3.5 text-cyan-300" /> Import JSON
             <input type="file" accept="application/json" onChange={handleImportJson} className="hidden" />
           </label>
           <button
-            onClick={() => {
-              if (window.confirm('Reset all characters, themes, moves & settings back to defaults?')) {
-                onResetCms();
-                flash('Reset to SKU Warriors defaults.');
-              }
-            }}
-            className="btn-arcade-oxide py-2 text-xs"
+            onClick={onLockDev}
+            className="btn-arcade-dark border-red-400/40 py-2 text-xs text-red-200"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Reset
+            <Lock className="h-3.5 w-3.5" /> Lock Dev
           </button>
         </div>
       </div>
@@ -325,14 +525,14 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
         })}
       </div>
 
-      {/* ============================ TAB: FIGHTERS ============================ */}
+      {/* ============================ TAB: 3D FIGHTERS ============================ */}
       {tab === 'fighters' && fighter && (
         <div className="grid gap-5 lg:grid-cols-12">
-          {/* Fighter List Sidebar */}
+          {/* Fighter Roster Sidebar */}
           <div className="card-arcade p-4 lg:col-span-3">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-sku-gold">
-                Fighters ({cms.fighters.length})
+                3D Warriors ({cms.fighters.length})
               </span>
               <button
                 onClick={() => {
@@ -340,7 +540,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                   mutate((d) => {
                     d.fighters.push(created);
                     return d;
-                  }, 'New character created!');
+                  }, 'New 3D warrior created!');
                   setSelectedFighterId(created.id);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg bg-sku-gold px-2.5 py-1 text-[11px] font-black text-sku-ink"
@@ -348,7 +548,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 <Plus className="h-3.5 w-3.5" /> Add
               </button>
             </div>
-            <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+            <div className="max-h-[640px] space-y-2 overflow-y-auto pr-1">
               {cms.fighters.map((f) => (
                 <button
                   key={f.id}
@@ -369,163 +569,132 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
             </div>
           </div>
 
-          {/* Fighter Editor */}
+          {/* 3D Fighter Sculptor & Audio */}
           <div className="space-y-5 lg:col-span-9">
             <div className="card-arcade p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <FighterAvatar fighter={fighter} size="lg" />
-                  <div>
-                    <h2 className="font-display text-xl text-white">{fighter.name}</h2>
-                    <div className="text-xs font-bold text-cyan-300">{fighter.dept}</div>
+              <div className="grid gap-5 lg:grid-cols-12">
+                {/* Interactive 360° 3D Turntable Viewport */}
+                <div className="flex flex-col lg:col-span-5">
+                  <Avatar3DPreview
+                    avatarConfig={fighter}
+                    animState={fighterPreviewAnim}
+                    autoRotate={autoRotate3D}
+                    className="aspect-[6/7] w-full"
+                  />
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {[
+                      ['idle', 'Stance'],
+                      ['walk', 'Walk'],
+                      ['light', 'Punch'],
+                      ['heavy', 'Kick'],
+                      ['block', 'Block'],
+                      ['signature', 'Sig'],
+                      ['super', 'Super'],
+                      ['win', 'Win'],
+                    ].map(([st, lbl]) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setFighterPreviewAnim(st)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase ${
+                          fighterPreviewAnim === st
+                            ? 'border-black bg-sku-gold text-sku-ink'
+                            : 'border-white/15 bg-sku-ink text-white/80 hover:border-sku-gold/60'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setAutoRotate3D((v) => !v)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase ${
+                        autoRotate3D
+                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/15 bg-sku-ink text-white/60'
+                      }`}
+                    >
+                      Spin 360°
+                    </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <label className="btn-arcade-cyan cursor-pointer py-1.5 text-xs">
-                    <Upload className="h-3.5 w-3.5" /> Upload Face Photo
-                    <input type="file" accept="image/*" onChange={handleFighterPhotoUpload} className="hidden" />
-                  </label>
-                  {fighter.photoUrl && (
-                    <button
-                      onClick={() => updateFighterField({ photoUrl: '' })}
-                      className="btn-arcade-dark py-1.5 text-xs"
-                    >
-                      Clear Photo
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      const clone = {
-                        ...structuredClone(fighter),
-                        id: `fighter-${Date.now()}`,
-                        name: `${fighter.name} Copy`,
-                      };
-                      mutate((d) => {
-                        d.fighters.push(clone);
-                        return d;
-                      }, 'Fighter duplicated!');
-                      setSelectedFighterId(clone.id);
-                    }}
-                    className="btn-arcade-dark py-1.5 text-xs"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Clone
-                  </button>
-                  {cms.fighters.length > 2 && (
-                    <button
-                      onClick={() => {
-                        const fallback = cms.fighters.find((x) => x.id !== fighter.id);
-                        mutate((d) => {
-                          d.fighters = d.fighters.filter((x) => x.id !== fighter.id);
-                          return d;
-                        }, 'Fighter deleted.');
-                        if (fallback) setSelectedFighterId(fallback.id);
-                      }}
-                      className="btn-arcade-oxide py-1.5 text-xs"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Delete
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              {/* Live Fighter Preview inside active theme */}
-              <div className="mb-4 overflow-hidden rounded-xl border-2 border-black aspect-[21/7]">
-                <ArenaPreviewCanvas theme={theme} leftFighter={fighter} showFighters />
-              </div>
+                {/* Identity & 3D Sculpt Controls */}
+                <div className="space-y-4 lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-xl text-white">{fighter.name}</h2>
+                      <span className="text-xs font-bold text-cyan-300">{fighter.dept}</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          const clone = {
+                            ...structuredClone(fighter),
+                            id: `fighter-${Date.now()}`,
+                            name: `${fighter.name} II`,
+                          };
+                          mutate((d) => {
+                            d.fighters.push(clone);
+                            return d;
+                          }, '3D Fighter cloned!');
+                          setSelectedFighterId(clone.id);
+                        }}
+                        className="btn-arcade-dark py-1.5 text-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Clone
+                      </button>
+                      {cms.fighters.length > 2 && (
+                        <button
+                          onClick={() => {
+                            const fallback = cms.fighters.find((x) => x.id !== fighter.id);
+                            mutate((d) => {
+                              d.fighters = d.fighters.filter((x) => x.id !== fighter.id);
+                              return d;
+                            }, 'Fighter deleted.');
+                            if (fallback) setSelectedFighterId(fallback.id);
+                          }}
+                          className="btn-arcade-oxide py-1.5 text-xs"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Fighter Name</label>
-                  <input
-                    value={fighter.name}
-                    onChange={(e) => updateFighterField({ name: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Department / Block Tag</label>
-                  <input
-                    value={fighter.dept}
-                    onChange={(e) => updateFighterField({ dept: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Nickname</label>
-                  <input
-                    value={fighter.nickname || ''}
-                    onChange={(e) => updateFighterField({ nickname: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="text-[10px] font-bold uppercase text-white/60">Catchphrase (Telugu / English)</label>
-                  <input
-                    value={fighter.catchphrase || ''}
-                    onChange={(e) => updateFighterField({ catchphrase: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 font-telugu text-sm text-sku-gold"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Outfit Style</label>
-                  <select
-                    value={fighter.outfit}
-                    onChange={(e) => updateFighterField({ outfit: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  >
-                    {OUTFIT_STYLES.map((o) => (
-                      <option key={o.id} value={o.id}>{o.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Accessory</label>
-                  <select
-                    value={fighter.accessory}
-                    onChange={(e) => updateFighterField({ accessory: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  >
-                    {ACCESSORY_OPTIONS.map((a) => (
-                      <option key={a.id} value={a.id}>{a.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-white/60">Weapon / Campus Prop</label>
-                  <select
-                    value={fighter.prop}
-                    onChange={(e) => updateFighterField({ prop: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                  >
-                    {PROP_OPTIONS.map((p) => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Colors */}
-                <div className="flex flex-wrap gap-3 sm:col-span-2 lg:col-span-3">
-                  {[
-                    ['primaryColor', 'Outfit'],
-                    ['secondaryColor', 'Trim'],
-                    ['accentColor', 'Belt'],
-                    ['auraColor', 'Super Aura'],
-                    ['skinColor', 'Skin'],
-                  ].map(([field, label]) => (
-                    <label key={field} className="flex items-center gap-2 rounded-xl border border-white/10 bg-sku-ink px-3 py-1.5 text-xs">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-white/60">Fighter Name</label>
                       <input
-                        type="color"
-                        value={fighter[field] || '#ffb703'}
-                        onChange={(e) => updateFighterField({ [field]: e.target.value })}
-                        className="h-6 w-7 cursor-pointer rounded bg-transparent"
+                        value={fighter.name}
+                        onChange={(e) => updateFighterField({ name: e.target.value })}
+                        className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
                       />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-white/60">Dept / Block Tag</label>
+                      <input
+                        value={fighter.dept}
+                        onChange={(e) => updateFighterField({ dept: e.target.value })}
+                        className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="text-[10px] font-bold uppercase text-white/60">Catchphrase (Telugu / English)</label>
+                      <input
+                        value={fighter.catchphrase || ''}
+                        onChange={(e) => updateFighterField({ catchphrase: e.target.value })}
+                        className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 font-telugu text-sm text-sku-gold"
+                      />
+                    </div>
+                  </div>
 
-                {/* Signature & Super Move assignment */}
+                  {renderSculptControls(fighter, updateFighterField, true)}
+                </div>
+              </div>
+
+              {/* Moves & Stats */}
+              <div className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
                 <div>
                   <label className="text-[10px] font-bold uppercase text-cyan-300">Signature Move [H]</label>
                   <select
@@ -552,8 +721,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 </div>
               </div>
 
-              {/* Stats Sliders */}
-              <div className="mt-4 grid gap-3 sm:grid-cols-4">
+              <div className="mt-3 grid gap-3 sm:grid-cols-4">
                 {[
                   ['hp', 'HP', 60, 140],
                   ['power', 'Power', 50, 110],
@@ -582,19 +750,14 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
               </div>
             </div>
 
-            {/* Audio Clips & Telugu Text-to-Audio Bank */}
+            {/* Fighter Audio & Telugu TTS */}
             <div className="card-arcade p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-lg text-sku-gold">
-                    Character Audio & Telugu Text-to-Speech (TTS)
-                  </h3>
-                  <p className="text-xs text-white/65">
-                    For every event, choose <b>Telugu TTS</b>, <b>Custom Audio Upload (.mp3/.wav)</b>, or <b>Both</b>!
-                  </p>
-                </div>
-              </div>
-
+              <h3 className="font-display text-lg text-sku-gold">
+                Character Audio & Telugu Text-to-Speech (TTS)
+              </h3>
+              <p className="mb-3 text-xs text-white/65">
+                Choose <b>Telugu TTS</b>, <b>Custom Audio Upload (.mp3/.wav)</b>, or <b>Both</b> for every move!
+              </p>
               <div className="space-y-3">
                 {AUDIO_EVENTS.map((ev) => {
                   const entry = fighter.audio?.[ev.id] || { mode: 'tts', ttsText: '', audioUrl: '', voiceRate: 1.0, voicePitch: 1.0 };
@@ -633,7 +796,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                         <input
                           value={entry.ttsText || ''}
                           onChange={(e) => updateFighterAudio(ev.id, { ttsText: e.target.value })}
-                          placeholder="Type Telugu dialogue (e.g., తగ్గేదే లే!)"
+                          placeholder="Type Telugu dialogue..."
                           className="rounded-lg border border-white/15 bg-sku-panel px-3 py-1.5 font-telugu text-sm text-sku-gold sm:col-span-8"
                         />
                         <div className="flex items-center gap-2 text-[10px] sm:col-span-4">
@@ -659,21 +822,164 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                           />
                         </div>
                       </div>
-                      {entry.audioUrl && (
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] text-emerald-300">
-                          <span>Custom audio clip attached</span>
-                          <button
-                            onClick={() => updateFighterAudio(ev.id, { audioUrl: '', mode: 'tts' })}
-                            className="text-red-300 hover:underline"
-                          >
-                            Remove clip
-                          </button>
-                        </div>
-                      )}
                     </div>
                   );
                 })}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================ TAB: 3D REFEREE AVATAR ============================ */}
+      {tab === 'referee' && referee && (
+        <div className="space-y-5">
+          <div className="card-arcade p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-xl text-sku-gold">
+                  3D Arena Referee Avatar & Signals
+                </h2>
+                <p className="text-xs text-white/70">
+                  The 3D Referee walks the SKUCET corridor behind the fighters, chops his arm on "FIGHT!", reacts to Super Moves, and calls K.O. winners!
+                </p>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border-2 border-cyan-400/50 bg-cyan-500/15 px-4 py-2 text-xs font-black uppercase text-cyan-200">
+                <input
+                  type="checkbox"
+                  checked={referee.enabled !== false}
+                  onChange={(e) => updateRefereeField({ enabled: e.target.checked })}
+                  className="h-4 w-4 accent-cyan-400"
+                />
+                Show 3D Referee In Matches
+              </label>
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-12">
+              {/* 3D Referee Turntable Preview */}
+              <div className="flex flex-col lg:col-span-5">
+                <Avatar3DPreview
+                  avatarConfig={referee}
+                  animState={refPreviewAnim}
+                  autoRotate={autoRotate3D}
+                  className="aspect-[6/7] w-full"
+                />
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {[
+                    ['ref_idle', 'Watch'],
+                    ['ref_intro', 'Round Ready'],
+                    ['ref_fight_chop', 'Fight! Chop'],
+                    ['ref_walk', 'Sidestep'],
+                    ['ref_react', 'Super Shock!'],
+                    ['ref_ko_wave', 'K.O. Wave'],
+                    ['ref_point_winner', 'Point Winner'],
+                  ].map(([st, lbl]) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setRefPreviewAnim(st)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase ${
+                        refPreviewAnim === st
+                          ? 'border-black bg-cyan-400 text-sku-ink'
+                          : 'border-white/15 bg-sku-ink text-white/80 hover:border-cyan-400'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate3D((v) => !v)}
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase ${
+                      autoRotate3D
+                        ? 'border-sku-gold bg-amber-500/20 text-sku-gold'
+                        : 'border-white/15 bg-sku-ink text-white/60'
+                    }`}
+                  >
+                    Spin 360°
+                  </button>
+                </div>
+              </div>
+
+              {/* Referee Sculpt Controls */}
+              <div className="space-y-4 lg:col-span-7">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-white/60">Referee Name</label>
+                    <input
+                      value={referee.name || ''}
+                      onChange={(e) => updateRefereeField({ name: e.target.value })}
+                      className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-white/60">Title / Badge</label>
+                    <input
+                      value={referee.roleTitle || ''}
+                      onChange={(e) => updateRefereeField({ roleTitle: e.target.value })}
+                      className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-cyan-300"
+                    />
+                  </div>
+                </div>
+
+                {renderSculptControls(referee, updateRefereeField, false)}
+              </div>
+            </div>
+          </div>
+
+          {/* Referee Telugu TTS & Audio Calls */}
+          <div className="card-arcade p-5">
+            <h3 className="font-display text-lg text-cyan-300">
+              Referee Voice Calls (Telugu TTS & Custom Audio Clips)
+            </h3>
+            <div className="mt-3 space-y-3">
+              {REFEREE_AUDIO_EVENTS.map((ev) => {
+                const entry = referee.audio?.[ev.id] || { mode: 'tts', ttsText: '', audioUrl: '', voiceRate: 1.0, voicePitch: 1.0 };
+                return (
+                  <div key={ev.id} className="rounded-xl border border-white/10 bg-sku-ink/75 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-white">{ev.label}</span>
+                        <span className="ml-2 text-[10px] text-white/50">{ev.hint}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={entry.mode || 'tts'}
+                          onChange={(e) => updateRefereeAudio(ev.id, { mode: e.target.value })}
+                          className="rounded-lg border border-white/15 bg-sku-panel px-2 py-1 text-[11px] font-bold text-cyan-300"
+                        >
+                          <option value="tts">Telugu TTS</option>
+                          <option value="audio">Audio Clip</option>
+                          <option value="both">Both</option>
+                        </select>
+                        <label className="cursor-pointer rounded-lg border border-white/15 bg-sku-panel px-2.5 py-1 text-[11px] font-bold hover:border-cyan-400">
+                          <Upload className="mr-1 inline h-3 w-3" />
+                          {entry.audioUrl ? 'Replace Clip' : 'Upload Clip'}
+                          <input type="file" accept="audio/*" onChange={(e) => handleRefereeAudioUpload(ev.id, e)} className="hidden" />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (ev.id === 'fight_call' || ev.id === 'ko_call') soundEngine.playSfx('whistle');
+                            soundEngine.triggerFighterEvent(referee, ev.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-cyan-400 px-2.5 py-1 text-[11px] font-black text-sku-ink"
+                        >
+                          <Volume2 className="h-3 w-3" /> Test Call
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-2">
+                      <input
+                        value={entry.ttsText || ''}
+                        onChange={(e) => updateRefereeAudio(ev.id, { ttsText: e.target.value })}
+                        placeholder="Type Referee Telugu callout..."
+                        className="w-full rounded-lg border border-white/15 bg-sku-panel px-3 py-1.5 font-telugu text-sm text-sku-gold"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -685,7 +991,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
           <div className="card-arcade p-4 lg:col-span-3">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-sku-gold">
-                Arenas ({cms.themes.length})
+                3D Arenas ({cms.themes.length})
               </span>
               <button
                 onClick={() => {
@@ -693,7 +999,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                   mutate((d) => {
                     d.themes.push(created);
                     return d;
-                  }, 'New theme added!');
+                  }, 'New 3D arena added!');
                   setSelectedThemeId(created.id);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg bg-sku-gold px-2.5 py-1 text-[11px] font-black text-sku-ink"
@@ -714,7 +1020,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 >
                   <div className="truncate text-xs font-bold text-white">{t.name}</div>
                   <div className="truncate text-[10px] text-cyan-300">
-                    {t.photoUrl ? '📷 Photo Theme' : `🏛 ${t.blockPreset}`} • {t.filter}
+                    {t.photoUrl ? '📷 Photo 3D Stage' : `🏛 ${t.blockPreset}`} • {t.filter}
                   </div>
                 </button>
               ))}
@@ -724,9 +1030,9 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
           <div className="card-arcade p-5 lg:col-span-9">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-xl text-white">Photo → Animated Theme Converter</h2>
+                <h2 className="font-display text-xl text-white">SKUCET 3D Stage & Photo Theme Converter</h2>
                 <p className="text-xs text-white/65">
-                  Upload any real photo of SKUCET A-Block, B-Block, C-Block (or any place) to animate & stylize it live!
+                  Upload any real photo of SKUCET A-Block, B-Block, or C-Block to project it behind the 3D courtyard & 3D Referee!
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -739,7 +1045,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                     onClick={() => updateThemeField({ photoUrl: '', kind: 'procedural' })}
                     className="btn-arcade-dark py-2 text-xs"
                   >
-                    Use SKUCET Built-in Block
+                    Use Built-in Block
                   </button>
                 )}
                 {cms.themes.length > 1 && (
@@ -760,9 +1066,14 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
               </div>
             </div>
 
-            {/* Live Animated Theme Preview */}
-            <div className="mb-4 overflow-hidden rounded-2xl border-4 border-black aspect-video shadow-arcade">
-              <ArenaPreviewCanvas theme={theme} leftFighter={cms.fighters[0]} rightFighter={cms.fighters[1]} showFighters />
+            <div className="mb-4 aspect-video overflow-hidden rounded-2xl border-4 border-black shadow-arcade">
+              <ArenaPreviewCanvas
+                theme={theme}
+                leftFighter={cms.fighters[0]}
+                rightFighter={cms.fighters[1]}
+                referee={cms.referee}
+                showFighters
+              />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -790,7 +1101,6 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                   className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-sku-gold"
                 />
               </div>
-
               <div>
                 <label className="text-[10px] font-bold uppercase text-cyan-300">Animated Filter Style</label>
                 <select
@@ -826,73 +1136,6 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                   <option value="b-block">B-Block Arched Lab Corridor</option>
                   <option value="c-block">C-Block Courtyard & Lights</option>
                 </select>
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-sku-ink/70 p-3">
-                <div className="flex justify-between text-xs font-bold">
-                  <span>Filter & FX Intensity</span>
-                  <span className="text-sku-gold">{Math.round((theme.intensity ?? 0.78) * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.2"
-                  max="1"
-                  step="0.05"
-                  value={theme.intensity ?? 0.78}
-                  onChange={(e) => updateThemeField({ intensity: Number(e.target.value) })}
-                  className="mt-1 w-full accent-amber-400"
-                />
-              </div>
-
-              <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-sku-ink/70 p-3 text-xs font-bold">
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={theme.parallax !== false}
-                    onChange={(e) => updateThemeField({ parallax: e.target.checked })}
-                    className="h-4 w-4 accent-cyan-400"
-                  />
-                  Parallax
-                </label>
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={theme.crowd !== false}
-                    onChange={(e) => updateThemeField({ crowd: e.target.checked })}
-                    className="h-4 w-4 accent-amber-400"
-                  />
-                  Student Crowd
-                </label>
-              </div>
-
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-sku-ink/70 p-2 text-xs">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={theme.glowColor || '#ffb703'}
-                    onChange={(e) => updateThemeField({ glowColor: e.target.value })}
-                    className="h-6 w-7"
-                  />
-                  Glow
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={theme.trimColor || '#b9312a'}
-                    onChange={(e) => updateThemeField({ trimColor: e.target.value })}
-                    className="h-6 w-7"
-                  />
-                  Trim
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={theme.facadeColor || '#f5ead2'}
-                    onChange={(e) => updateThemeField({ facadeColor: e.target.value })}
-                    className="h-6 w-7"
-                  />
-                  Wall
-                </label>
               </div>
             </div>
           </div>
@@ -932,7 +1175,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 <Plus className="h-3.5 w-3.5" /> Add Move
               </button>
             </div>
-            <div className="space-y-2 max-h-[500px] overflow-y-auto">
+            <div className="max-h-[500px] space-y-2 overflow-y-auto">
               {cms.moves.map((m) => (
                 <button
                   key={m.id}
@@ -1007,7 +1250,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 />
               </div>
               <div>
-                <label className="text-[10px] font-bold uppercase text-white/60">Linked VFX Effect</label>
+                <label className="text-[10px] font-bold uppercase text-white/60">Linked 3D VFX Effect</label>
                 <select
                   value={move.vfxId}
                   onChange={(e) => updateMoveField({ vfxId: e.target.value })}
@@ -1051,13 +1294,13 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
           <div className="card-arcade p-4 lg:col-span-4">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-sku-gold">
-                VFX Effects ({cms.vfx.length})
+                3D VFX Effects ({cms.vfx.length})
               </span>
               <button
                 onClick={() => {
                   const created = {
                     id: `vfx-${Date.now()}`,
-                    name: 'Custom Neon Burst',
+                    name: 'Custom 3D Plasma',
                     kind: 'projectile',
                     primaryColor: '#ff006e',
                     secondaryColor: '#00f5d4',
@@ -1069,7 +1312,7 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                   mutate((d) => {
                     d.vfx.push(created);
                     return d;
-                  }, 'New VFX effect created!');
+                  }, 'New 3D VFX effect created!');
                   setSelectedVfxId(created.id);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg bg-sku-gold px-2.5 py-1 text-[11px] font-black text-sku-ink"
@@ -1113,16 +1356,16 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 />
               </div>
               <div>
-                <label className="text-[10px] font-bold uppercase text-white/60">Visual Kind</label>
+                <label className="text-[10px] font-bold uppercase text-white/60">3D Mesh Kind</label>
                 <select
                   value={vfx.kind}
                   onChange={(e) => updateVfxField({ kind: e.target.value })}
                   className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
                 >
-                  <option value="projectile">Projectile / Spinning Orb</option>
-                  <option value="beam">Laser / Lightning Beam</option>
-                  <option value="shockwave">Ground Shockwave</option>
-                  <option value="tornado">Cyclone / Tornado</option>
+                  <option value="projectile">3D Plasma Orb / Fireball</option>
+                  <option value="beam">3D Laser / Lightning Cylinder</option>
+                  <option value="shockwave">3D Expanding Torus Shockwave</option>
+                  <option value="tornado">3D Swirling Cyclone Rings</option>
                 </select>
               </div>
               <label className="flex items-center gap-3 rounded-xl border border-white/10 bg-sku-ink p-3 text-xs font-bold">
@@ -1133,44 +1376,27 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 <input type="color" value={vfx.secondaryColor} onChange={(e) => updateVfxField({ secondaryColor: e.target.value })} className="h-7 w-10" />
                 Secondary Color ({vfx.secondaryColor})
               </label>
-              <div className="rounded-xl border border-white/10 bg-sku-ink/70 p-3">
-                <div className="flex justify-between text-xs font-bold">
-                  <span>Screen Shake</span>
-                  <span className="text-sku-gold">{vfx.screenShake}</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="28"
-                  value={vfx.screenShake}
-                  onChange={(e) => updateVfxField({ screenShake: Number(e.target.value) })}
-                  className="mt-1 w-full accent-amber-400"
-                />
-              </div>
-              <div className="rounded-xl border border-white/10 bg-sku-ink/70 p-3">
-                <div className="flex justify-between text-xs font-bold">
-                  <span>Particle Count</span>
-                  <span className="text-cyan-300">{vfx.particleCount}</span>
-                </div>
-                <input
-                  type="range"
-                  min="8"
-                  max="60"
-                  value={vfx.particleCount}
-                  onChange={(e) => updateVfxField({ particleCount: Number(e.target.value) })}
-                  className="mt-1 w-full accent-cyan-400"
-                />
-              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ============================ TAB: SETTINGS & TELUGU TTS ============================ */}
+      {/* ============================ TAB: PUBLISH & SECURITY ============================ */}
       {tab === 'settings' && (
         <div className="grid gap-5 md:grid-cols-2">
-          <div className="card-arcade p-5 space-y-4">
-            <h2 className="font-display text-xl text-sku-gold">Global Game Settings</h2>
+          <div className="card-arcade space-y-4 p-5">
+            <h2 className="font-display text-xl text-sku-gold">Developer Security & Global Publish</h2>
+            <p className="text-xs text-white/70">
+              Regular players only see the public game. Only someone with your <b>Developer Passcode</b> on <code className="text-cyan-300">/#/dev-studio</code> can open this page.
+            </p>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-cyan-300">Developer Passcode</label>
+              <input
+                value={cms.settings.devPasscode || 'SKU777'}
+                onChange={(e) => mutate((d) => { d.settings.devPasscode = e.target.value; return d; })}
+                className="mt-1 w-full rounded-xl border border-cyan-400/40 bg-sku-ink px-3 py-2 font-mono text-sm font-bold text-white"
+              />
+            </div>
             <div>
               <label className="text-[10px] font-bold uppercase text-white/60">Game Title</label>
               <input
@@ -1179,60 +1405,36 @@ export default function CmsStudio({ cms, onUpdateCms, onResetCms, onBack }) {
                 className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 font-display text-sm text-sku-gold"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[10px] font-bold uppercase text-white/60">Best of Rounds</label>
-                <select
-                  value={cms.settings.bestOf}
-                  onChange={(e) => mutate((d) => { d.settings.bestOf = Number(e.target.value); return d; })}
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                >
-                  <option value={1}>Best of 1</option>
-                  <option value={3}>Best of 3</option>
-                  <option value={5}>Best of 5</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-white/60">Round Timer (s)</label>
-                <input
-                  type="number"
-                  min={30}
-                  max={180}
-                  value={cms.settings.roundTime}
-                  onChange={(e) => mutate((d) => { d.settings.roundTime = Number(e.target.value) || 99; return d; })}
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-sku-ink px-3 py-2 text-sm text-white"
-                />
-              </div>
+            <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-100">
+              <b>How to publish your custom 3D avatars to all players on GitHub:</b>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-white/85">
+                <li>Click <b>Publish game-data.json</b> at the top right.</li>
+                <li>Replace <code className="text-cyan-300">public/game-data.json</code> in your repo and push to GitHub.</li>
+                <li>Every friend opening your website will automatically load your exact 3D Fighters, 3D Referee & Arenas!</li>
+              </ol>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-              {[
-                ['sfxEnabled', 'Arcade SFX'],
-                ['musicEnabled', 'Battle Beat Music'],
-                ['ttsEnabled', 'Telugu TTS Voices'],
-                ['showTeluguSubtitles', 'Telugu Subtitles'],
-                ['screenShakeEnabled', 'Screen Shake FX'],
-              ].map(([key, label]) => (
-                <label key={key} className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-sku-ink/70 p-2.5">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(cms.settings[key])}
-                    onChange={(e) => mutate((d) => { d.settings[key] = e.target.checked; return d; })}
-                    className="h-4 w-4 accent-amber-400"
-                  />
-                  {label}
-                </label>
-              ))}
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => {
+                  if (window.confirm('Reset all 3D avatars, referee, themes & moves back to defaults?')) {
+                    onResetCms();
+                    flash('Reset to default 3D SKU Warriors data.');
+                  }
+                }}
+                className="btn-arcade-oxide py-2 text-xs"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset All to Defaults
+              </button>
             </div>
-            <div className="text-[11px] text-emerald-300 flex items-center gap-1.5">
-              <Save className="h-3.5 w-3.5" /> All CMS changes auto-save in your browser! Export JSON to back up.
+            <div className="flex items-center gap-1.5 text-[11px] text-emerald-300">
+              <Save className="h-3.5 w-3.5" /> Local developer edits auto-save immediately for testing.
             </div>
           </div>
 
-          <div className="card-arcade p-5 space-y-4">
+          <div className="card-arcade space-y-4 p-5">
             <h2 className="font-display text-xl text-cyan-300">Telugu Text-to-Audio (TTS) Tester</h2>
             <p className="text-xs text-white/70">
               Detected Telugu voices on this browser: <b className="text-sku-gold">{teluguVoices.length}</b>
-              {teluguVoices.length === 0 && ' (Tip: Chrome/Edge on Windows or Android supports Telugu te-IN voices; if none appear, upload .mp3/.wav clips in Characters → Audio!)'}
             </p>
             <div>
               <label className="text-[10px] font-bold uppercase text-white/60">Preferred Browser Voice</label>

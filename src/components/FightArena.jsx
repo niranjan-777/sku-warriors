@@ -14,6 +14,7 @@ export default function FightArena({
   onRematch,
 }) {
   const canvasRef = useRef(null);
+  const overlayCanvasRef = useRef(null);
   const engineRef = useRef(null);
   const p1InputRef = useRef(EMPTY_INPUT());
   const p2InputRef = useRef(EMPTY_INPUT());
@@ -53,8 +54,9 @@ export default function FightArena({
     soundEngine.onSubtitle = (sub) => setSubtitle(sub);
     if (currentCms.settings.musicEnabled) soundEngine.startMusic();
 
-    const engine = new FightEngine(canvas, {
+    const engine = new FightEngine(canvas, overlayCanvasRef.current, {
       fighters: [p1, p2],
+      referee: currentCms.referee,
       theme,
       moves: currentCms.moves,
       vfx: currentCms.vfx,
@@ -225,6 +227,12 @@ export default function FightArena({
             width={ARENA_WIDTH}
             height={ARENA_HEIGHT}
             className="block h-auto w-full bg-sku-ink"
+          />
+          <canvas
+            ref={overlayCanvasRef}
+            width={ARENA_WIDTH}
+            height={ARENA_HEIGHT}
+            className="pointer-events-none absolute inset-0 h-full w-full"
           />
 
           {/* ARCADE HUD OVERLAY */}

@@ -150,6 +150,11 @@ class SoundEngine {
         this.playTone(440, 440, 0.12, 'square', 0.09, 0.14);
         this.playTone(660, 660, 0.24, 'square', 0.11, 0.28);
         break;
+      case 'whistle':
+        this.playTone(2650, 2820, 0.09, 'sine', 0.11, 0);
+        this.playTone(2720, 2580, 0.18, 'sine', 0.12, 0.1);
+        this.playNoise(0.22, 0.04, 3400);
+        break;
       case 'ui':
         this.playTone(520, 780, 0.06, 'triangle', 0.06);
         break;
@@ -221,8 +226,19 @@ class SoundEngine {
     if (!entry) return;
 
     const showText = entry.ttsText?.trim();
-    if (showText && (eventId === 'intro' || eventId === 'signature' || eventId === 'super' || eventId === 'win')) {
-      this.emitSubtitle(fighter.name, showText, eventId === 'super' ? 3200 : 2300);
+    const subtitleEvents = new Set([
+      'intro',
+      'signature',
+      'super',
+      'win',
+      'round_start',
+      'fight_call',
+      'super_react',
+      'ko_call',
+      'winner_call',
+    ]);
+    if (showText && subtitleEvents.has(eventId)) {
+      this.emitSubtitle(fighter.name, showText, eventId === 'super' ? 3200 : 2100);
     }
 
     if (entry.mode === 'audio' && entry.audioUrl) {

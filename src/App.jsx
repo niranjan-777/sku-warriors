@@ -6,15 +6,28 @@ import FightArena from './components/FightArena';
 import TournamentScreen from './components/TournamentScreen';
 import OnlineLobby from './components/OnlineLobby';
 import CmsStudio from './components/CmsStudio';
-import { loadCmsData, saveCmsData, resetCmsData } from './data/storage';
+import DevStudioGate from './components/DevStudioGate';
+import {
+  loadCmsData,
+  saveCmsData,
+  resetCmsData,
+  fetchPublishedGameData,
+  isDevSessionUnlocked,
+  lockDevSession,
+} from './data/storage';
 import { soundEngine } from './audio/soundEngine';
+
+function isDevHash(hash) {
+  return hash === '#/dev-studio' || hash === '#/cms' || hash === '#/admin';
+}
 
 export default function App() {
   const [cms, setCms] = useState(() => loadCmsData());
+  const [devUnlocked, setDevUnlocked] = useState(() => isDevSessionUnlocked());
   const [view, setView] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('room')) return 'online';
-    if (window.location.hash === '#/cms') return 'cms';
+    if (isDevHash(window.location.hash)) return 'dev-studio';
     return 'home';
   });
   const [selectInitialMode, setSelectInitialMode] = useState('ai');
@@ -25,16 +38,37 @@ export default function App() {
   const socketRef = useRef(null);
 
   useEffect(() => {
+    // Load published public/game-data.json if present on GitHub Pages
+    fetchPublishedGameData().then((published) => {
+      if (published) setCms(published);
+    });
+  }, []);
+
+  useEffect(() => {
     soundEngine.applySettings(cms.settings);
-    document.title = `${cms.settings.gameTitle || 'SKU WARRIORS'} — SKUCET Anantapur`;
+    document.title = `${cms.settings.gameTitle || 'SKU WARRIORS'} — SKUCET 3D Fighter`;
   }, [cms.settings]);
 
   useEffect(() => {
     const onHash = () => {
-      if (window.location.hash === '#/cms') setView('cms');
+      if (isDevHash(window.location.hash)) {
+        setView('dev-studio');
+      }
+    };
+    // Hidden developer hotkey: Ctrl + Shift + D opens /#/dev-studio gate
+    const onKey = (e) => {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+        e.preventDefault();
+        window.location.hash = '#/dev-studio';
+        setView('dev-studio');
+      }
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('keydown', onKey);
+    };
   }, []);
 
   const handleUpdateCms = (next) => {
@@ -116,8 +150,11 @@ export default function App() {
 
   const navigate = (nextView) => {
     soundEngine.playSfx('ui');
-    if (nextView === 'cms') window.location.hash = '#/cms';
-    else if (window.location.hash === '#/cms') window.location.hash = '';
+    if (nextView === 'dev-studio') {
+      window.location.hash = '#/dev-studio';
+    } else if (isDevHash(window.location.hash)) {
+      window.location.hash = '';
+    }
     setView(nextView);
   };
 
@@ -130,6 +167,7 @@ export default function App() {
         sfxEnabled={cms.settings.sfxEnabled}
         onToggleSound={handleToggleSound}
         roomCode={activeRoom?.id}
+        isDevUnlocked={devUnlocked}
       />
 
       <main className="flex-1">
@@ -174,13 +212,26 @@ export default function App() {
           />
         )}
 
-        {view === 'cms' && (
-          <CmsStudio
-            cms={cms}
-            onUpdateCms={handleUpdateCms}
-            onResetCms={handleResetCms}
-            onBack={() => navigate('home')}
-          />
+        {view === 'dev-studio' && (
+          devUnlocked ? (
+            <CmsStudio
+              cms={cms}
+              onUpdateCms={handleUpdateCms}
+              onResetCms={handleResetCms}
+              onLockDev={() => {
+                lockDevSession();
+                setDevUnlocked(false);
+                navigate('home');
+              }}
+              onBack={() => navigate('home')}
+            />
+          ) : (
+            <DevStudioGate
+              expectedPasscode={cms.settings.devPasscode || 'SKU777'}
+              onUnlocked={() => setDevUnlocked(true)}
+              onBack={() => navigate('home')}
+            />
+          )
         )}
 
         {view === 'fight' && matchConfig && (

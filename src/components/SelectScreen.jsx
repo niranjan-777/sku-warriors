@@ -137,7 +137,13 @@ export default function SelectScreen({
         {/* Center Live Arena Preview */}
         <div className="card-arcade relative overflow-hidden lg:col-span-6">
           <div className="aspect-video w-full">
-            <ArenaPreviewCanvas theme={theme} leftFighter={p1} rightFighter={p2} showFighters />
+            <ArenaPreviewCanvas
+              theme={theme}
+              leftFighter={p1}
+              rightFighter={p2}
+              referee={cms.referee}
+              showFighters
+            />
           </div>
           <div className="absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent px-4 py-2.5">
             <div>

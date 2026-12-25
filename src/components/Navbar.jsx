@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Home, Users, Trophy, Wifi, Sliders, Volume2, VolumeX } from 'lucide-react';
+import { Flame, Home, Trophy, Wifi, Volume2, VolumeX, ShieldAlert } from 'lucide-react';
 
 export default function Navbar({
   view,
@@ -8,13 +8,13 @@ export default function Navbar({
   sfxEnabled,
   onToggleSound,
   roomCode,
+  isDevUnlocked = false,
 }) {
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'select', label: 'Quick Fight', icon: Flame },
     { id: 'tournament', label: 'Story / Tourney', icon: Trophy },
     { id: 'online', label: 'Online Room', icon: Wifi },
-    { id: 'cms', label: 'CMS Studio', icon: Sliders, accent: true },
   ];
 
   return (
@@ -33,12 +33,12 @@ export default function Navbar({
               {gameTitle || 'SKU WARRIORS'}
             </div>
             <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300/90">
-              SKUCET • ANANTAPUR
+              SKUCET • 3D SHOWDOWN
             </div>
           </div>
         </button>
 
-        {/* Nav Buttons */}
+        {/* Public Player Navigation (Developer Studio is hidden on its own /#/dev-studio route!) */}
         <nav className="flex flex-wrap items-center gap-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -50,8 +50,6 @@ export default function Navbar({
                 className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-all ${
                   active
                     ? 'border-black bg-sku-gold text-sku-ink shadow-arcade-sm'
-                    : item.accent
-                    ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
                     : 'border-white/10 bg-sku-panel text-white/85 hover:border-sku-gold/50 hover:text-white'
                 }`}
               >
@@ -60,6 +58,20 @@ export default function Navbar({
               </button>
             );
           })}
+
+          {isDevUnlocked && (
+            <button
+              onClick={() => onNavigate('dev-studio')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-bold uppercase tracking-wider ${
+                view === 'dev-studio'
+                  ? 'border-black bg-cyan-400 text-sku-ink shadow-arcade-sm'
+                  : 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+              }`}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Dev Studio</span>
+            </button>
+          )}
 
           {roomCode && (
             <button
