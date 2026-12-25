@@ -2,7 +2,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const gltfLoader = new GLTFLoader();
+const textureLoader = new THREE.TextureLoader();
 const stripeTextureCache = new Map();
+const caricatureTexCache = new Map();
+
+function getCaricatureTexture(dataUrl) {
+  if (!dataUrl) return null;
+  if (caricatureTexCache.has(dataUrl)) return caricatureTexCache.get(dataUrl);
+  const tex = textureLoader.load(dataUrl);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  caricatureTexCache.set(dataUrl, tex);
+  return tex;
+}
 
 function getRefereeStripeTexture(c1 = '#f8fafc', c2 = '#111827') {
   const key = `${c1}_${c2}`;
@@ -25,31 +36,46 @@ function getRefereeStripeTexture(c1 = '#f8fafc', c2 = '#111827') {
   return tex;
 }
 
-function getBuildMultipliers(build = 'athletic') {
-  switch (build) {
-    case 'muscular':
-      return { chestW: 1.18, chestD: 1.16, waistW: 0.9, limbW: 1.18, shoulderX: 0.255 };
-    case 'heavy':
-      return { chestW: 1.28, chestD: 1.28, waistW: 1.2, limbW: 1.22, shoulderX: 0.27 };
-    case 'lean':
-      return { chestW: 0.9, chestD: 0.9, waistW: 0.8, limbW: 0.88, shoulderX: 0.205 };
-    case 'athletic':
-    default:
-      return { chestW: 1.02, chestD: 1.02, waistW: 0.88, limbW: 1.0, shoulderX: 0.228 };
+function getBuildMultipliers(build = 'athletic', gender = 'male') {
+  const isFemale = gender === 'female';
+  const base = (() => {
+    switch (build) {
+      case 'muscular':
+        return { chestW: 1.18, chestD: 1.16, waistW: 0.9, limbW: 1.18, shoulderX: 0.255 };
+      case 'heavy':
+        return { chestW: 1.28, chestD: 1.28, waistW: 1.2, limbW: 1.22, shoulderX: 0.27 };
+      case 'lean':
+        return { chestW: 0.9, chestD: 0.9, waistW: 0.78, limbW: 0.86, shoulderX: 0.2 };
+      case 'athletic':
+      default:
+        return { chestW: 1.02, chestD: 1.02, waistW: 0.88, limbW: 1.0, shoulderX: 0.228 };
+    }
+  })();
+
+  if (isFemale) {
+    return {
+      chestW: base.chestW * 0.88,
+      chestD: base.chestD * 0.96,
+      waistW: base.waistW * 0.84,
+      limbW: base.limbW * 0.86,
+      shoulderX: base.shoulderX * 0.86,
+    };
   }
+  return base;
 }
 
-function getFaceDimensions(faceShape = 'chiseled') {
+function getFaceDimensions(faceShape = 'chiseled', gender = 'male') {
+  const fScale = gender === 'female' ? 0.94 : 1.0;
   switch (faceShape) {
     case 'broad':
-      return { headW: 1.08, headH: 0.98, jawW: 1.1, jawH: 0.95 };
+      return { headW: 1.08, headH: 0.98, jawW: 1.08 * fScale, jawH: 0.95 };
     case 'angular':
-      return { headW: 0.95, headH: 1.04, jawW: 0.86, jawH: 1.02 };
+      return { headW: 0.95, headH: 1.04, jawW: 0.86 * fScale, jawH: 1.02 };
     case 'round':
-      return { headW: 1.04, headH: 0.98, jawW: 1.0, jawH: 0.9 };
+      return { headW: 1.03, headH: 0.98, jawW: 0.96 * fScale, jawH: 0.88 };
     case 'chiseled':
     default:
-      return { headW: 1.0, headH: 1.02, jawW: 0.94, jawH: 0.98 };
+      return { headW: 1.0, headH: 1.02, jawW: 0.92 * fScale, jawH: 0.96 };
   }
 }
 
@@ -62,33 +88,105 @@ function enableShadows(obj) {
   });
 }
 
-function build3DHair(hairStyle, hairMat, accentMat) {
+function buildJasmineGajra(yPos = 0.06, zPos = -0.145, radius = 0.052) {
+  const gajra = new THREE.Group();
+  const flowerMat = new THREE.MeshStandardMaterial({ color: '#fffdf5', roughness: 0.4 });
+  const orangeMat = new THREE.MeshStandardMaterial({ color: '#fb923c', roughness: 0.5 });
+  for (let i = 0; i < 9; i += 1) {
+    const ang = -Math.PI * 0.78 + (i / 8) * Math.PI * 0.78;
+    const bud = new THREE.Mesh(
+      new THREE.SphereGeometry(0.015, 8, 8),
+      i % 3 === 1 ? orangeMat : flowerMat
+    );
+    bud.position.set(Math.cos(ang) * radius, yPos + Math.sin(ang) * 0.018, zPos - Math.sin(ang) * 0.02);
+    gajra.add(bud);
+  }
+  return gajra;
+}
+
+function build3DHair(hairStyle, hairMat, accentMat, ribbonMat) {
   const group = new THREE.Group();
   if (!hairStyle || hairStyle === 'bald' || hairStyle === 'none') return group;
 
   // Base scalp cap
-  const capGeo = new THREE.SphereGeometry(0.146, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const capGeo = new THREE.SphereGeometry(0.147, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
   const cap = new THREE.Mesh(capGeo, hairMat);
   cap.position.set(0, 0.025, -0.012);
   cap.scale.set(1.02, 1.04, 1.06);
   group.add(cap);
 
-  // Back neck hair taper
   if (hairStyle !== 'buzz') {
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.13, 0.09), hairMat);
     back.position.set(0, -0.01, -0.105);
     group.add(back);
   }
 
-  if (hairStyle === 'spiky') {
+  if (hairStyle === 'twin_braids_ribbons') {
+    // Raw Indian school center-parted oiled hair + twin 3D braids + ribbon bows!
+    [-1, 1].forEach((side) => {
+      const sideSweep = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.09, 6, 10), hairMat);
+      sideSweep.rotation.z = side * 0.55;
+      sideSweep.position.set(side * 0.085, 0.095, 0.04);
+      group.add(sideSweep);
+
+      // Segmented 3D braid draping down over shoulder
+      for (let seg = 0; seg < 6; seg += 1) {
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.028 - seg * 0.0022, 8, 8), hairMat);
+        knot.position.set(side * (0.128 + seg * 0.006), -0.045 - seg * 0.048, -0.03 + seg * 0.022);
+        group.add(knot);
+      }
+
+      // Classic Indian School Ribbon Bow at the end of each braid!
+      const bowY = -0.33;
+      const bowZ = 0.085;
+      const bowX = side * 0.162;
+      const loopL = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.048, 6), ribbonMat);
+      loopL.rotation.z = Math.PI / 2;
+      loopL.position.set(bowX - 0.02, bowY, bowZ);
+      const loopR = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.048, 6), ribbonMat);
+      loopR.rotation.z = -Math.PI / 2;
+      loopR.position.set(bowX + 0.02, bowY, bowZ);
+      group.add(loopL, loopR);
+    });
+  } else if (hairStyle === 'long_plait_gajra') {
+    // Sleek South Indian parted crown + long single back jada (plait) + Jasmine Mallepuvvu Gajra!
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.149, 16, 12), hairMat);
+    crown.position.set(0, 0.035, -0.02);
+    crown.scale.set(1.02, 0.96, 1.05);
+    group.add(crown);
+
+    group.add(buildJasmineGajra(0.03, -0.148, 0.085));
+
+    for (let seg = 0; seg < 8; seg += 1) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.033 - seg * 0.0022, 9, 9), hairMat);
+      b.position.set(0, -0.04 - seg * 0.052, -0.155 - seg * 0.008);
+      group.add(b);
+    }
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.06, 8), ribbonMat);
+    tassel.rotation.x = Math.PI;
+    tassel.position.set(0, -0.47, -0.21);
+    group.add(tassel);
+  } else if (hairStyle === 'saree_bun_gajra') {
+    // Traditional Indian low chignon bun + full Mallepuvvu Jasmine Gajra ring!
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 14), hairMat);
+    bun.position.set(0, -0.015, -0.165);
+    group.add(bun);
+
+    const gajraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.066, 0.018, 8, 18),
+      new THREE.MeshStandardMaterial({ color: '#fffdf2', roughness: 0.45 })
+    );
+    gajraRing.position.set(0, -0.015, -0.152);
+    group.add(gajraRing);
+  } else if (hairStyle === 'spiky') {
     const spikeConfigs = [
-      { pos: [0, 0.16, 0.05], rot: [0.35, 0, 0], s: [0.052, 0.13, 0.06] },
-      { pos: [-0.065, 0.145, 0.03], rot: [0.25, 0, 0.35], s: [0.048, 0.12, 0.055] },
-      { pos: [0.065, 0.145, 0.03], rot: [0.25, 0, -0.35], s: [0.048, 0.12, 0.055] },
-      { pos: [0, 0.165, -0.03], rot: [-0.2, 0, 0], s: [0.058, 0.13, 0.065] },
-      { pos: [-0.09, 0.11, -0.02], rot: [-0.15, 0, 0.62], s: [0.045, 0.11, 0.05] },
-      { pos: [0.09, 0.11, -0.02], rot: [-0.15, 0, -0.62], s: [0.045, 0.11, 0.05] },
-      { pos: [0, 0.13, -0.1], rot: [-0.65, 0, 0], s: [0.055, 0.12, 0.055] },
+      { pos: [0, 0.16, 0.05], rot: [0.35, 0, 0], s: [0.052, 0.13] },
+      { pos: [-0.065, 0.145, 0.03], rot: [0.25, 0, 0.35], s: [0.048, 0.12] },
+      { pos: [0.065, 0.145, 0.03], rot: [0.25, 0, -0.35], s: [0.048, 0.12] },
+      { pos: [0, 0.165, -0.03], rot: [-0.2, 0, 0], s: [0.058, 0.13] },
+      { pos: [-0.09, 0.11, -0.02], rot: [-0.15, 0, 0.62], s: [0.045, 0.11] },
+      { pos: [0.09, 0.11, -0.02], rot: [-0.15, 0, -0.62], s: [0.045, 0.11] },
+      { pos: [0, 0.13, -0.1], rot: [-0.65, 0, 0], s: [0.055, 0.12] },
     ];
     spikeConfigs.forEach((sc) => {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(sc.s[0], sc.s[1], 7), hairMat);
@@ -109,12 +207,11 @@ function build3DHair(hairStyle, hairMat, accentMat) {
     sweep.position.set(0.018, 0.132, 0.022);
     sweep.scale.set(0.92, 1.05, 1.2);
     group.add(sweep);
-    const sideL = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.09, 5, 8), hairMat);
-    sideL.position.set(-0.132, 0.03, 0.0);
-    group.add(sideL);
-    const sideR = sideL.clone();
-    sideR.position.x = 0.132;
-    group.add(sideR);
+    [-0.132, 0.132].forEach((sx) => {
+      const side = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.09, 5, 8), hairMat);
+      side.position.set(sx, 0.03, 0.0);
+      group.add(side);
+    });
   } else if (hairStyle === 'curly') {
     const offsets = [
       [0, 0.145, 0.055, 0.052],
@@ -179,18 +276,18 @@ function build3DFacialHair(style, hairColor) {
   if (style === 'mustache' || style === 'handlebar' || style === 'goatee' || style === 'full_beard') {
     const leftM = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.046, 5, 8), beardMat);
     leftM.rotation.z = Math.PI / 2 + 0.22;
-    leftM.position.set(-0.028, -0.034, 0.132);
+    leftM.position.set(-0.028, -0.034, 0.134);
     const rightM = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.046, 5, 8), beardMat);
     rightM.rotation.z = Math.PI / 2 - 0.22;
-    rightM.position.set(0.028, -0.034, 0.132);
+    rightM.position.set(0.028, -0.034, 0.134);
     group.add(leftM, rightM);
 
     if (style === 'handlebar') {
       const tipL = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.045, 7), beardMat);
-      tipL.position.set(-0.068, -0.026, 0.122);
+      tipL.position.set(-0.068, -0.026, 0.124);
       tipL.rotation.z = 0.65;
       const tipR = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.045, 7), beardMat);
-      tipR.position.set(0.068, -0.026, 0.122);
+      tipR.position.set(0.068, -0.026, 0.124);
       tipR.rotation.z = -0.65;
       group.add(tipL, tipR);
     }
@@ -229,11 +326,11 @@ function build3DAccessory(accessory, primaryMat, secondaryMat, goldMat, darkMeta
     });
     const lensGeo = new THREE.BoxGeometry(0.068, 0.044, 0.016);
     const lensL = new THREE.Mesh(lensGeo, lensMat);
-    lensL.position.set(-0.046, 0.018, 0.142);
+    lensL.position.set(-0.046, 0.018, 0.144);
     const lensR = new THREE.Mesh(lensGeo, lensMat);
-    lensR.position.set(0.046, 0.018, 0.142);
+    lensR.position.set(0.046, 0.018, 0.144);
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.012), goldMat);
-    bridge.position.set(0, 0.025, 0.144);
+    bridge.position.set(0, 0.025, 0.146);
     const armGeo = new THREE.BoxGeometry(0.008, 0.008, 0.13);
     const armL = new THREE.Mesh(armGeo, goldMat);
     armL.position.set(-0.084, 0.022, 0.08);
@@ -241,22 +338,22 @@ function build3DAccessory(accessory, primaryMat, secondaryMat, goldMat, darkMeta
     armR.position.x = 0.084;
     group.add(lensL, lensR, bridge, armL, armR);
   } else if (accessory === 'specs') {
-    const rimMat = new THREE.MeshStandardMaterial({ color: '#00f5d4', roughness: 0.3, metalness: 0.6 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.25, metalness: 0.75 });
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: '#bae6fd',
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.28,
       roughness: 0.1,
     });
     [-0.046, 0.046].forEach((x) => {
-      const frame = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.0045, 8, 20), rimMat);
-      frame.position.set(x, 0.018, 0.142);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.026, 16), glassMat);
-      lens.position.set(x, 0.018, 0.143);
+      const frame = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0042, 8, 20), rimMat);
+      frame.position.set(x, 0.018, 0.144);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.025, 16), glassMat);
+      lens.position.set(x, 0.018, 0.145);
       group.add(frame, lens);
     });
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.005, 0.008), rimMat);
-    bridge.position.set(0, 0.018, 0.142);
+    bridge.position.set(0, 0.018, 0.144);
     group.add(bridge);
   } else if (accessory === 'headband') {
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.149, 0.149, 0.042, 24, 1, true), secondaryMat);
@@ -313,41 +410,141 @@ function build3DProp(prop, secondaryMat, goldMat, darkMetalMat) {
   const group = new THREE.Group();
   if (!prop || prop === 'none') return group;
 
-  if (prop === 'cricket') {
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.24, metalness: 0.88 });
+  const redRubberMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.65 });
+  const yellowGripMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.55 });
+  const electricGlowMat = new THREE.MeshBasicMaterial({ color: '#00f5d4' });
+
+  if (prop === 'screwdriver') {
+    // 3D 440V Electrical Line Tester / Screwdriver!
+    const handleMat = new THREE.MeshPhysicalMaterial({
+      color: '#fbbf24',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.35,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.9,
+      clearcoat: 1.0,
+    });
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.021, 0.17, 12), handleMat);
+    handle.position.set(0, 0.07, 0);
+    // Neon bulb glowing inside tester handle
+    const neonBulb = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 0.06, 8),
+      new THREE.MeshBasicMaterial({ color: '#ff3b00' })
+    );
+    neonBulb.position.set(0, 0.08, 0);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.018, 12), steelMat);
+    cap.position.set(0, -0.02, 0);
+    // Red insulated sleeve + exposed flathead tip
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.18, 10), redRubberMat);
+    sleeve.position.set(0, 0.24, 0);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.055, 0.005), steelMat);
+    tip.position.set(0, 0.35, 0);
+    const sparkOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), electricGlowMat);
+    sparkOrb.position.set(0, 0.385, 0);
+    group.add(handle, neonBulb, cap, sleeve, tip, sparkOrb);
+  } else if (prop === 'pliers') {
+    // 3D Heavy Insulated Combination Pliers ("Piller")!
+    [-0.028, 0.028].forEach((gx, idx) => {
+      const grip = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.15, 6, 10), idx === 0 ? redRubberMat : redRubberMat);
+      grip.position.set(gx, 0.07, 0);
+      grip.rotation.z = idx === 0 ? -0.1 : 0.1;
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.032), yellowGripMat);
+      guard.position.set(gx * 0.85, 0.155, 0);
+      group.add(grip, guard);
+    });
+    // Pivot joint
+    const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.026, 14), steelMat);
+    pivot.rotation.x = Math.PI / 2;
+    pivot.position.set(0, 0.19, 0);
+    // Twin serrated jaws
+    [-0.014, 0.014].forEach((jx, idx) => {
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.11, 0.022), steelMat);
+      jaw.position.set(jx, 0.255, 0);
+      jaw.rotation.z = idx === 0 ? -0.06 : 0.06;
+      group.add(jaw);
+    });
+    // Sparking copper wire clamped in jaws!
+    const wire = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.006, 0.006, 0.12, 8),
+      new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.9, roughness: 0.2 })
+    );
+    wire.rotation.z = Math.PI / 2;
+    wire.position.set(0, 0.295, 0);
+    const arc = new THREE.Mesh(new THREE.OctahedronGeometry(0.024, 0), electricGlowMat);
+    arc.position.set(0.06, 0.295, 0);
+    group.add(pivot, wire, arc);
+  } else if (prop === 'multimeter') {
+    // 3D Digital Multimeter + Twin Red/Black High-Voltage Probes!
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.048), yellowGripMat);
+    body.position.set(0, 0.11, 0.02);
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.105, 0.058),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    screen.position.set(0, 0.165, 0.046);
+    const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 14), darkMetalMat);
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(0, 0.09, 0.046);
+    // Probes extending out
+    const redProbe = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.005, 0.2, 8), redRubberMat);
+    redProbe.position.set(0.035, 0.29, 0.02);
+    const blkProbe = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.005, 0.2, 8), darkMetalMat);
+    blkProbe.position.set(-0.035, 0.29, 0.02);
+    const tipSpark = new THREE.Mesh(new THREE.OctahedronGeometry(0.025, 0), electricGlowMat);
+    tipSpark.position.set(0, 0.4, 0.02);
+    group.add(body, screen, dial, redProbe, blkProbe, tipSpark);
+  } else if (prop === 'soldering_iron') {
+    // 3D 450°C Soldering Iron with glowing molten tip!
+    const blueGrip = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.55 });
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.017, 0.17, 12), blueGrip);
+    grip.position.set(0, 0.07, 0);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.16, 10), steelMat);
+    barrel.position.set(0, 0.23, 0);
+    const hotTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.011, 0.065, 10),
+      new THREE.MeshBasicMaterial({ color: '#ff5400' })
+    );
+    hotTip.position.set(0, 0.34, 0);
+    group.add(grip, barrel, hotTip);
+  } else if (prop === 'copper_coil') {
+    // 3D High-Tension Wound Copper Wire Coil + Electric Nodes!
+    const copperMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.22, metalness: 0.92 });
+    for (let i = 0; i < 4; i += 1) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.012, 8, 22), copperMat);
+      ring.position.set(0, 0.13, (i - 1.5) * 0.018);
+      group.add(ring);
+    }
+    const spark1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.025, 0), electricGlowMat);
+    spark1.position.set(0, 0.25, 0);
+    group.add(spark1);
+  } else if (prop === 'cricket') {
     const woodMat = new THREE.MeshStandardMaterial({ color: '#deb887', roughness: 0.65 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 10), gripMat);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 10), darkMetalMat);
     handle.position.set(0, 0.08, 0);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.48, 0.032), woodMat);
     blade.position.set(0, 0.4, 0);
     group.add(handle, blade);
   } else if (prop === 'laptop') {
     const bodyMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.35, metalness: 0.7 });
-    const screenMat = new THREE.MeshStandardMaterial({
-      color: '#00f5d4',
-      emissive: '#00f5d4',
-      emissiveIntensity: 0.55,
-      roughness: 0.2,
-    });
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.016, 0.17), bodyMat);
     base.position.set(0, 0.04, 0.06);
     const lid = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.17, 0.014), bodyMat);
     lid.position.set(0, 0.125, -0.02);
     lid.rotation.x = -0.2;
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.14), screenMat);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.14), electricGlowMat);
     scr.position.set(0, 0.125, -0.011);
     scr.rotation.x = -0.2;
     group.add(base, lid, scr);
   } else if (prop === 'chappal') {
-    const soleMat = new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.75 });
-    const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.13, 6, 12), soleMat);
+    const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.13, 6, 12), redRubberMat);
     sole.scale.set(1.0, 1.0, 0.28);
     sole.position.set(0, 0.14, 0);
     const strap = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.009, 6, 14, Math.PI), goldMat);
     strap.position.set(0, 0.15, 0.012);
     group.add(sole, strap);
   } else if (prop === 'wrench') {
-    const steelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.28, metalness: 0.85 });
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.44, 10), steelMat);
     shaft.position.set(0, 0.2, 0);
     const head = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.022, 8, 16, Math.PI * 1.45), steelMat);
@@ -376,13 +573,7 @@ function build3DProp(prop, secondaryMat, goldMat, darkMetalMat) {
     mouth.position.set(0, 0.05, 0.048);
     group.add(body, mouth);
   } else if (prop === 'red_card') {
-    const cardMat = new THREE.MeshStandardMaterial({
-      color: '#ef4444',
-      emissive: '#ef4444',
-      emissiveIntensity: 0.25,
-      roughness: 0.4,
-    });
-    const card = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.008), cardMat);
+    const card = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.008), redRubberMat);
     card.position.set(0, 0.12, 0.01);
     group.add(card);
   }
@@ -391,16 +582,17 @@ function build3DProp(prop, secondaryMat, goldMat, darkMetalMat) {
 }
 
 /**
- * Builds a complete FightKaro-style stylized 3D humanoid articulated rig
- * for Fighters and the Referee (no pasted 2D photo faces!).
+ * Builds a FightKaro-style stylized 3D humanoid articulated rig for Male & Female
+ * Fighters and Referee — supporting Indian cultural/school outfits, electrical tools,
+ * and Smart Photo-to-3D Caricature UV head wraps!
  */
 export function createAvatar3DRig(config = {}) {
   const root = new THREE.Group();
+  const isFemale = config.gender === 'female';
   const heightScale = Math.max(0.85, Math.min(1.2, Number(config.heightScale) || 1.0));
-  const bm = getBuildMultipliers(config.build);
-  const fm = getFaceDimensions(config.faceShape);
+  const bm = getBuildMultipliers(config.build, config.gender);
+  const fm = getFaceDimensions(config.faceShape, config.gender);
 
-  // PBR Materials
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: config.skinColor || '#c9885c',
     roughness: 0.52,
@@ -411,6 +603,17 @@ export function createAvatar3DRig(config = {}) {
     sheenRoughness: 0.65,
     sheenColor: new THREE.Color('#ffd6ba'),
   });
+
+  const hasPhotoCaricature = Boolean(config.usePhotoCaricature && config.caricatureTexUrl);
+  const caricatureMap = hasPhotoCaricature ? getCaricatureTexture(config.caricatureTexUrl) : null;
+  const headWrapMat = caricatureMap
+    ? new THREE.MeshPhysicalMaterial({
+        map: caricatureMap,
+        roughness: 0.48,
+        metalness: 0.02,
+        clearcoat: 0.08,
+      })
+    : skinMat;
 
   const hairMat = new THREE.MeshStandardMaterial({
     color: config.hairColor || '#161214',
@@ -424,25 +627,25 @@ export function createAvatar3DRig(config = {}) {
     map: isStripedRef
       ? getRefereeStripeTexture(config.primaryColor || '#f8fafc', config.secondaryColor || '#111827')
       : null,
-    roughness: 0.66,
+    roughness: 0.62,
     metalness: 0.08,
   });
 
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: config.secondaryColor || '#ffb703',
-    roughness: 0.52,
-    metalness: 0.18,
+    roughness: 0.48,
+    metalness: 0.22,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
     color: config.accentColor || '#fff1d0',
-    roughness: 0.6,
-    metalness: 0.12,
+    roughness: 0.58,
+    metalness: 0.14,
   });
 
   const pantsMat = new THREE.MeshStandardMaterial({
-    color: config.pantsColor || (config.outfit === 'kurta' ? '#f8f0dc' : '#1e293b'),
-    roughness: 0.78,
+    color: config.pantsColor || '#1e293b',
+    roughness: 0.76,
     metalness: 0.04,
   });
 
@@ -454,8 +657,8 @@ export function createAvatar3DRig(config = {}) {
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: '#ffb703',
-    roughness: 0.24,
-    metalness: 0.85,
+    roughness: 0.22,
+    metalness: 0.88,
   });
 
   const darkMetalMat = new THREE.MeshStandardMaterial({
@@ -464,45 +667,81 @@ export function createAvatar3DRig(config = {}) {
     metalness: 0.6,
   });
 
-  // --- HIPS / PELVIS ---
+  // --- HIPS / PELVIS / SKIRTS / KAMEEZ FLARES ---
   const hips = new THREE.Group();
   hips.position.set(0, 0.95, 0);
   root.add(hips);
 
   const pelvisMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.155 * bm.waistW, 0.145 * bm.waistW, 0.18, 16),
+    new THREE.CylinderGeometry(0.152 * bm.waistW, 0.158 * bm.waistW, 0.18, 16),
     pantsMat
   );
   hips.add(pelvisMesh);
 
-  // Belt & buckle
-  const belt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.162 * bm.waistW, 0.162 * bm.waistW, 0.048, 18),
-    config.outfit === 'martial' ? darkMetalMat : accentMat
-  );
-  belt.position.y = 0.075;
-  hips.add(belt);
+  const outfit = config.outfit || 'varsity';
 
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.052, 0.03), goldMat);
-  buckle.position.set(0, 0.075, 0.158 * bm.waistW);
-  hips.add(buckle);
-
-  if (config.outfit === 'kurta') {
-    // Extended lower kurta tunic skirt over hips/upper thighs
-    const tunicSkirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.172 * bm.waistW, 0.215 * bm.chestW, 0.34, 18),
+  if (outfit === 'half_saree' || outfit === 'traditional_saree') {
+    // Full flared 3D Indian Pattu Langa / Saree Skirt with Golden Zari Border!
+    const skirtH = 0.78;
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.158 * bm.waistW, 0.34, skirtH, 24),
       primaryMat
     );
-    tunicSkirt.position.y = -0.05;
-    hips.add(tunicSkirt);
-  } else if (config.outfit === 'martial') {
-    // Hanging martial black belt tails
-    [-0.035, 0.035].forEach((bx, idx) => {
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.26, 0.014), darkMetalMat);
-      tail.position.set(bx, -0.05, 0.172 * bm.waistW);
-      tail.rotation.z = idx === 0 ? 0.14 : -0.14;
-      hips.add(tail);
-    });
+    skirt.position.y = -skirtH * 0.5 + 0.04;
+    hips.add(skirt);
+
+    // Golden Zari Bottom Border
+    const zariBorder = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.322, 0.346, 0.11, 24),
+       outfit === 'half_saree' ? secondaryMat : goldMat
+    );
+    zariBorder.position.y = -skirtH + 0.095;
+    hips.add(zariBorder);
+
+    // Front Saree Pleats accent strip
+    const pleats = new THREE.Mesh(new THREE.BoxGeometry(0.11, skirtH - 0.06, 0.04), secondaryMat);
+    pleats.position.set(0, -skirtH * 0.46, 0.22);
+    pleats.rotation.x = -0.22;
+    hips.add(pleats);
+  } else if (outfit === 'chudidar_dupatta' || outfit === 'school_uniform' || outfit === 'kurta') {
+    // Knee-length Kameez / School Uniform / Kurta Tunic Skirt over thighs
+    const kameez = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.162 * bm.waistW, 0.225, 0.42, 20),
+      primaryMat
+    );
+    kameez.position.y = -0.13;
+    hips.add(kameez);
+
+    if (outfit === 'school_uniform') {
+      // School Waist Belt over Kameez
+      const sBelt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.168 * bm.waistW, 0.168 * bm.waistW, 0.045, 18),
+        accentMat
+      );
+      sBelt.position.y = 0.065;
+      hips.add(sBelt);
+    }
+  } else {
+    // Standard Fighter Belt & Buckle
+    const belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.162 * bm.waistW, 0.162 * bm.waistW, 0.048, 18),
+      outfit === 'martial' ? darkMetalMat : accentMat
+    );
+    belt.position.y = 0.075;
+    hips.add(belt);
+
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.052, 0.03), goldMat);
+    buckle.position.set(0, 0.075, 0.158 * bm.waistW);
+    hips.add(buckle);
+
+    if (outfit === 'martial') {
+      [-0.035, 0.035].forEach((bx, idx) => {
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.26, 0.014), darkMetalMat);
+        tail.position.set(bx, -0.05, 0.172 * bm.waistW);
+        tail.rotation.z = idx === 0 ? 0.14 : -0.14;
+        hips.add(tail);
+      });
+    }
   }
 
   // --- SPINE & CHEST ---
@@ -510,29 +749,70 @@ export function createAvatar3DRig(config = {}) {
   chest.position.set(0, 0.1, 0);
   hips.add(chest);
 
-  const torsoGeo = new THREE.CylinderGeometry(0.205 * bm.chestW, 0.158 * bm.waistW, 0.44, 18);
+  const blouseOrTopMat = outfit === 'half_saree' || outfit === 'traditional_saree' ? accentMat : primaryMat;
+  const torsoGeo = new THREE.CylinderGeometry(0.2 * bm.chestW, 0.154 * bm.waistW, 0.43, 18);
   torsoGeo.scale(1.0, 1.0, 0.74 * bm.chestD);
-  const torsoMesh = new THREE.Mesh(torsoGeo, primaryMat);
+  const torsoMesh = new THREE.Mesh(torsoGeo, blouseOrTopMat);
   torsoMesh.position.y = 0.21;
   chest.add(torsoMesh);
 
-  // Sculpted upper chest / pectoral plates for heroic 3D silhouette
-  const pecGeo = new THREE.BoxGeometry(0.32 * bm.chestW, 0.16, 0.24 * bm.chestD);
-  const pecMesh = new THREE.Mesh(pecGeo, primaryMat);
-  pecMesh.position.set(0, 0.31, 0.02);
-  chest.add(pecMesh);
+  if (!isFemale) {
+    const pecMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32 * bm.chestW, 0.16, 0.24 * bm.chestD),
+      blouseOrTopMat
+    );
+    pecMesh.position.set(0, 0.31, 0.02);
+    chest.add(pecMesh);
+  }
 
-  // Outfit-specific 3D tailoring
-  if (config.outfit === 'varsity' || config.outfit === 'armor' || config.outfit === 'faculty_safari') {
-    // Center placket / inner shirt strip
+  // Outfit-specific 3D Drapes (Dupatta / Voni / Saree Pallu / School Uniform / Varsity)
+  if (outfit === 'school_uniform') {
+    // Classic Indian School V-Folded Pinned Dupatta over both shoulders + School ID Card!
+    [-1, 1].forEach((side) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.41, 0.035), secondaryMat);
+      strip.position.set(side * 0.068, 0.22, 0.132 * bm.chestD);
+      strip.rotation.z = side * -0.16;
+      chest.add(strip);
+
+      // Trailing back dupatta tails behind shoulders
+      const backTail = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.38, 0.02), secondaryMat);
+      backTail.position.set(side * 0.115, 0.2, -0.135);
+      chest.add(backTail);
+    });
+    // School ID Card on Lanyard
+    const idCard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.056, 0.078, 0.012),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3 })
+    );
+    idCard.position.set(0, 0.17, 0.155 * bm.chestD);
+    chest.add(idCard);
+  } else if (outfit === 'chudidar_dupatta') {
+    // Flowing diagonal 3D Dupatta across chest + trailing over left shoulder!
+    const frontDupatta = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.045), secondaryMat);
+    frontDupatta.position.set(-0.02, 0.23, 0.135 * bm.chestD);
+    frontDupatta.rotation.z = -0.34;
+    const shoulderDrape = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.03), secondaryMat);
+    shoulderDrape.position.set(-0.125, 0.16, -0.135);
+    shoulderDrape.rotation.x = 0.12;
+    chest.add(frontDupatta, shoulderDrape);
+  } else if (outfit === 'half_saree' || outfit === 'traditional_saree') {
+    // Diagonal pleated Silk Voni / Saree Pallu draped from right waist over left shoulder!
+    const palluMat = outfit === 'half_saree' ? secondaryMat : primaryMat;
+    const palluFront = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.47, 0.05), palluMat);
+    palluFront.position.set(-0.015, 0.22, 0.132 * bm.chestD);
+    palluFront.rotation.z = -0.36;
+    const zariTrim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.48, 0.055), goldMat);
+    zariTrim.position.set(0.055, 0.22, 0.135 * bm.chestD);
+    zariTrim.rotation.z = -0.36;
+    const palluBack = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.54, 0.03), palluMat);
+    palluBack.position.set(-0.115, 0.14, -0.14);
+    chest.add(palluFront, zariTrim, palluBack);
+  } else if (outfit === 'varsity' || outfit === 'armor' || outfit === 'faculty_safari') {
     const innerStrip = new THREE.Mesh(
       new THREE.BoxGeometry(0.08, 0.41, 0.255 * bm.chestD),
-      config.outfit === 'armor' ? secondaryMat : accentMat
+      outfit === 'armor' ? secondaryMat : accentMat
     );
     innerStrip.position.set(0, 0.21, 0.015);
-    chest.add(innerStrip);
-
-    // Collar ring
     const collar = new THREE.Mesh(
       new THREE.TorusGeometry(0.095, 0.024, 8, 18, Math.PI * 1.35),
       secondaryMat
@@ -540,17 +820,15 @@ export function createAvatar3DRig(config = {}) {
     collar.rotation.x = Math.PI / 2;
     collar.rotation.z = -Math.PI * 0.18;
     collar.position.set(0, 0.43, -0.01);
-    chest.add(collar);
-  } else if (config.outfit === 'hoodie') {
-    // Draped 3D hood behind neck + kangaroo pocket
+    chest.add(innerStrip, collar);
+  } else if (outfit === 'hoodie') {
     const hoodBack = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), secondaryMat);
     hoodBack.position.set(0, 0.41, -0.11);
     hoodBack.scale.set(1.15, 0.65, 0.9);
     const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.22 * bm.chestW, 0.12, 0.04), secondaryMat);
     pocket.position.set(0, 0.11, 0.135 * bm.chestD);
     chest.add(hoodBack, pocket);
-  } else if (config.outfit === 'kurta') {
-    // Bandi / Nehru jacket vest + draped stole
+  } else if (outfit === 'kurta') {
     const vest = new THREE.Mesh(
       new THREE.CylinderGeometry(0.212 * bm.chestW, 0.168 * bm.waistW, 0.39, 18),
       secondaryMat
@@ -560,8 +838,7 @@ export function createAvatar3DRig(config = {}) {
     const mandarinCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.094, 0.055, 16), secondaryMat);
     mandarinCollar.position.y = 0.44;
     chest.add(vest, mandarinCollar);
-  } else if (config.outfit === 'referee_stripes') {
-    // Referee collar + whistle lanyard on chest
+  } else if (outfit === 'referee_stripes') {
     const refCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.098, 0.05, 16), darkMetalMat);
     refCollar.position.y = 0.435;
     const lanyard = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.008, 6, 18), goldMat);
@@ -575,80 +852,122 @@ export function createAvatar3DRig(config = {}) {
   neck.position.set(0, 0.44, 0);
   chest.add(neck);
 
-  const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.074, 0.11, 14), skinMat);
+  const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, 0.11, 14), skinMat);
   neckMesh.position.y = 0.04;
   neck.add(neckMesh);
+
+  // Subtle gold necklace / chain for traditional Indian outfits
+  if (isFemale && ['half_saree', 'traditional_saree', 'chudidar_dupatta'].includes(outfit)) {
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.006, 6, 18), goldMat);
+    chain.rotation.x = Math.PI / 2 + 0.25;
+    chain.position.set(0, 0.012, 0.012);
+    neck.add(chain);
+  }
 
   const head = new THREE.Group();
   head.position.set(0, 0.165, 0);
   neck.add(head);
 
-  // Upper cranium
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.142, 24, 20), skinMat);
-  cranium.scale.set(fm.headW, fm.headH, 1.04);
+  // Sculpted 3D Head Sphere (rotated -PI/2 so U=0.5 of caricature UV wrap aligns dead-center on +Z!)
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.144, 28, 22), headWrapMat);
+  cranium.rotation.y = -Math.PI / 2;
+  cranium.scale.set(1.04, fm.headH * (hasPhotoCaricature ? 1.12 : 1.0), fm.headW);
   head.add(cranium);
 
-  // Sculpted lower jaw & chin
-  const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.112 * fm.jawW, 0.076 * fm.jawW, 0.13 * fm.jawH, 16), skinMat);
-  jaw.position.set(0, -0.058, 0.018);
-  jaw.scale.set(1.0, 1.0, 0.96);
-  head.add(jaw);
+  if (!hasPhotoCaricature) {
+    const jaw = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.108 * fm.jawW, 0.072 * fm.jawW, 0.125 * fm.jawH, 16),
+      skinMat
+    );
+    jaw.position.set(0, -0.058, 0.018);
+    head.add(jaw);
 
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.068 * fm.jawW, 14, 12), skinMat);
-  chin.position.set(0, -0.105, 0.045);
-  chin.scale.set(1.0, 0.72, 0.95);
-  head.add(chin);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.064 * fm.jawW, 14, 12), skinMat);
+    chin.position.set(0, -0.102, 0.044);
+    chin.scale.set(1.0, 0.72, 0.95);
+    head.add(chin);
+  }
 
-  // 3D Nose bridge & tip
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.068, 8), skinMat);
-  nose.position.set(0, -0.002, 0.148);
+  // 3D Nose bridge & tip (kept subtle on caricature wrap so real 3D silhouette pops from side angles!)
+  const nose = new THREE.Mesh(
+    new THREE.ConeGeometry(hasPhotoCaricature ? 0.019 : 0.023, 0.064, 8),
+    skinMat
+  );
+  nose.position.set(0, -0.002, 0.146);
   nose.rotation.x = Math.PI * 0.42;
   head.add(nose);
 
-  // 3D Ears
+  // 3D Ears + Optional Golden Indian Jhumkas!
   [-0.142 * fm.headW, 0.142 * fm.headW].forEach((ex) => {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), skinMat);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 10), skinMat);
     ear.position.set(ex, -0.005, -0.005);
     ear.scale.set(0.45, 1.05, 0.72);
     head.add(ear);
+
+    if (config.jhumkas) {
+      const stud = new THREE.Mesh(new THREE.SphereGeometry(0.01, 8, 8), goldMat);
+      stud.position.set(ex * 1.03, -0.025, 0.005);
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.028, 10), goldMat);
+      bell.position.set(ex * 1.03, -0.052, 0.005);
+      head.add(stud, bell);
+    }
   });
 
-  // 3D Eyes (sclera + colored iris + pupil) & Articulated Eyebrows
-  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25 });
-  const irisMat = new THREE.MeshStandardMaterial({ color: config.eyeColor || '#241811', roughness: 0.2 });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: '#050508' });
+  // Traditional Indian Bindi (Bottu) on forehead!
+  if (config.bindi) {
+    const bindiMat = new THREE.MeshBasicMaterial({ color: '#b91c1c' });
+    const bindi = new THREE.Mesh(new THREE.CircleGeometry(0.011, 12), bindiMat);
+    bindi.position.set(0, 0.048, 0.143);
+    head.add(bindi);
+  }
 
+  // 3D Eyes & Eyebrows (hidden when photo caricature texture already provides stylized eyes)
   const brows = [];
-  [-1, 1].forEach((side) => {
-    const ex = side * 0.052;
-    const eyeGroup = new THREE.Group();
-    eyeGroup.position.set(ex, 0.018, 0.128);
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 12), scleraMat);
-    sclera.scale.set(1.12, 0.85, 0.65);
-    const iris = new THREE.Mesh(new THREE.CircleGeometry(0.012, 12), irisMat);
-    iris.position.z = 0.015;
-    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.006, 10), pupilMat);
-    pupil.position.z = 0.016;
-    eyeGroup.add(sclera, iris, pupil);
-    head.add(eyeGroup);
+  if (!hasPhotoCaricature) {
+    const scleraMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25 });
+    const irisMat = new THREE.MeshStandardMaterial({ color: config.eyeColor || '#241811', roughness: 0.2 });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: '#050508' });
 
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.013, 0.02), hairMat);
-    brow.position.set(ex, 0.048, 0.134);
-    brow.rotation.z = side * -0.12;
-    head.add(brow);
-    brows.push(brow);
+    [-1, 1].forEach((side) => {
+      const ex = side * 0.051;
+      const eyeGroup = new THREE.Group();
+      eyeGroup.position.set(ex, 0.018, 0.129);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 12), scleraMat);
+      sclera.scale.set(1.12, 0.85, 0.65);
+      const iris = new THREE.Mesh(new THREE.CircleGeometry(0.012, 12), irisMat);
+      iris.position.z = 0.015;
+      const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.006, 10), pupilMat);
+      pupil.position.z = 0.016;
+      eyeGroup.add(sclera, iris, pupil);
+      head.add(eyeGroup);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.052, isFemale ? 0.009 : 0.013, 0.02), hairMat);
+      brow.position.set(ex, 0.048, 0.135);
+      brow.rotation.z = side * (isFemale ? -0.06 : -0.12);
+      head.add(brow);
+      brows.push(brow);
+    });
+  }
+
+  // 3D Mouth
+  const mouthMat = new THREE.MeshStandardMaterial({
+    color: isFemale ? '#be123c' : '#5c2626',
+    roughness: 0.48,
   });
-
-  // 3D Sculpted Mouth
-  const mouthMat = new THREE.MeshStandardMaterial({ color: '#5c2626', roughness: 0.6 });
-  const mouth = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.038, 4, 8), mouthMat);
+  const mouth = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.036, 4, 8), mouthMat);
   mouth.rotation.z = Math.PI / 2;
-  mouth.position.set(0, -0.058, 0.132);
+  mouth.position.set(0, -0.058, 0.134);
+  mouth.visible = !hasPhotoCaricature;
   head.add(mouth);
 
-  // 3D Hair, Facial Hair & Head Accessory
-  head.add(build3DHair(config.hairStyle || 'spiky', hairMat, secondaryMat));
-  head.add(build3DFacialHair(config.facialHair || 'none', config.hairColor));
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: config.outfit === 'school_uniform' ? '#dc2626' : config.accentColor || '#e11d48',
+    roughness: 0.5,
+  });
+  head.add(build3DHair(config.hairStyle || 'spiky', hairMat, secondaryMat, ribbonMat));
+  if (!isFemale) {
+    head.add(build3DFacialHair(config.facialHair || 'none', config.hairColor));
+  }
   head.add(build3DAccessory(config.accessory || 'none', primaryMat, secondaryMat, goldMat, darkMetalMat));
 
   // --- ARMS (Left & Right) ---
@@ -658,17 +977,18 @@ export function createAvatar3DRig(config = {}) {
     shoulder.position.set(dir * bm.shoulderX, 0.37, 0);
     chest.add(shoulder);
 
-    const sleeveMat = config.outfit === 'street'
+    const shortSleeveOutfits = ['street', 'referee_stripes', 'half_saree', 'traditional_saree', 'school_uniform'];
+    const sleeveMat = outfit === 'street'
       ? skinMat
-      : config.outfit === 'varsity'
+      : outfit === 'varsity'
         ? secondaryMat
-        : primaryMat;
+        : blouseOrTopMat;
 
-    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.072 * bm.limbW, 14, 12), sleeveMat);
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.068 * bm.limbW, 14, 12), sleeveMat);
     shoulder.add(deltoid);
 
     const upperArm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.058 * bm.limbW, 0.048 * bm.limbW, 0.27, 14),
+      new THREE.CylinderGeometry(0.055 * bm.limbW, 0.046 * bm.limbW, 0.27, 14),
       sleeveMat
     );
     upperArm.position.y = -0.135;
@@ -678,31 +998,44 @@ export function createAvatar3DRig(config = {}) {
     elbow.position.set(0, -0.27, 0);
     shoulder.add(elbow);
 
-    const foreMat = ['street', 'referee_stripes', 'martial'].includes(config.outfit) ? skinMat : sleeveMat;
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.047 * bm.limbW, 12, 10), foreMat);
+    const foreMat = shortSleeveOutfits.includes(outfit) || outfit === 'martial' || outfit === 'chudidar_dupatta'
+      ? skinMat
+      : sleeveMat;
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.045 * bm.limbW, 12, 10), foreMat);
     elbow.add(elbowJoint);
 
     const foreArm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048 * bm.limbW, 0.039 * bm.limbW, 0.25, 14),
+      new THREE.CylinderGeometry(0.046 * bm.limbW, 0.036 * bm.limbW, 0.25, 14),
       foreMat
     );
     foreArm.position.y = -0.125;
     elbow.add(foreArm);
 
-    // Wristband / cuff
-    const cuff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044 * bm.limbW, 0.044 * bm.limbW, 0.045, 14),
-      secondaryMat
-    );
-    cuff.position.y = -0.23;
-    elbow.add(cuff);
+    if (config.bangles || isFemale) {
+      // 3D Indian Glass & Gold Bangles on wrists!
+      [-0.2, -0.218, -0.236].forEach((by, bIdx) => {
+        const bangle = new THREE.Mesh(
+          new THREE.TorusGeometry(0.041 * bm.limbW, 0.0055, 6, 16),
+          bIdx === 1 ? goldMat : primaryMat
+        );
+        bangle.rotation.x = Math.PI / 2;
+        bangle.position.y = by;
+        elbow.add(bangle);
+      });
+    } else {
+      const cuff = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.044 * bm.limbW, 0.044 * bm.limbW, 0.045, 14),
+        secondaryMat
+      );
+      cuff.position.y = -0.23;
+      elbow.add(cuff);
+    }
 
-    // Sculpted Fist / Fighting Glove
     const hand = new THREE.Group();
     hand.position.set(0, -0.27, 0);
     elbow.add(hand);
 
-    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.082, 0.078), skinMat);
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.078, 0.072), skinMat);
     hand.add(fist);
 
     const propMount = new THREE.Group();
@@ -723,11 +1056,11 @@ export function createAvatar3DRig(config = {}) {
   const createLeg = (isRight) => {
     const dir = isRight ? 1 : -1;
     const hipJoint = new THREE.Group();
-    hipJoint.position.set(dir * 0.105 * bm.waistW, -0.04, 0);
+    hipJoint.position.set(dir * 0.1 * bm.waistW, -0.04, 0);
     hips.add(hipJoint);
 
     const thigh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.078 * bm.limbW, 0.062 * bm.limbW, 0.42, 14),
+      new THREE.CylinderGeometry(0.074 * bm.limbW, 0.058 * bm.limbW, 0.42, 14),
       pantsMat
     );
     thigh.position.y = -0.21;
@@ -737,11 +1070,11 @@ export function createAvatar3DRig(config = {}) {
     knee.position.set(0, -0.42, 0);
     hipJoint.add(knee);
 
-    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.061 * bm.limbW, 12, 10), pantsMat);
+    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.057 * bm.limbW, 12, 10), pantsMat);
     knee.add(kneeCap);
 
     const shin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06 * bm.limbW, 0.046 * bm.limbW, 0.41, 14),
+      new THREE.CylinderGeometry(0.056 * bm.limbW, 0.043 * bm.limbW, 0.41, 14),
       pantsMat
     );
     shin.position.y = -0.205;
@@ -751,11 +1084,10 @@ export function createAvatar3DRig(config = {}) {
     ankle.position.set(0, -0.42, 0);
     knee.add(ankle);
 
-    // 3D Sneaker / Fighter Boot
-    const shoeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.075, 0.22), shoeMat);
-    shoeUpper.position.set(0, -0.03, 0.045);
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.026, 0.232), accentMat);
-    sole.position.set(0, -0.068, 0.045);
+    const shoeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.07, 0.21), shoeMat);
+    shoeUpper.position.set(0, -0.03, 0.042);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.024, 0.22), accentMat);
+    sole.position.set(0, -0.066, 0.042);
     ankle.add(shoeUpper, sole);
 
     return { hipJoint, knee, ankle };
@@ -764,7 +1096,6 @@ export function createAvatar3DRig(config = {}) {
   const legL = createLeg(false);
   const legR = createLeg(true);
 
-  // 3D Super Aura Ring around feet/body (hidden unless meter full or super active)
   const auraColor = new THREE.Color(config.auraColor || config.secondaryColor || '#ffb703');
   const auraRing = new THREE.Mesh(
     new THREE.TorusGeometry(0.58, 0.028, 10, 32),
@@ -774,7 +1105,6 @@ export function createAvatar3DRig(config = {}) {
   auraRing.position.y = 0.04;
   root.add(auraRing);
 
-  // 3D Block Energy Shield in front of chest (hidden unless blocking)
   const shieldMesh = new THREE.Mesh(
     new THREE.CircleGeometry(0.62, 6),
     new THREE.MeshBasicMaterial({
@@ -809,7 +1139,6 @@ export function createAvatar3DRig(config = {}) {
     externalModel: null,
   };
 
-  // Optional custom .glb / .gltf override from Developer Studio
   if (config.glbUrl) {
     gltfLoader.load(
       config.glbUrl,
@@ -827,14 +1156,11 @@ export function createAvatar3DRig(config = {}) {
         rig.externalModel = model;
         if (gltf.animations && gltf.animations.length > 0) {
           rig.mixer = new THREE.AnimationMixer(model);
-          const action = rig.mixer.clipAction(gltf.animations[0]);
-          action.play();
+          rig.mixer.clipAction(gltf.animations[0]).play();
         }
       },
       undefined,
-      () => {
-        // Keep procedural 3D humanoid if GLB URL fails
-      }
+      () => {}
     );
   }
 
@@ -845,9 +1171,6 @@ function damp(cur, target, rate = 0.24) {
   return cur + (target - cur) * rate;
 }
 
-/**
- * Animates the 3D articulated rig at 60 FPS for all combat & referee states!
- */
 export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
   if (!rig) return;
   if (rig.mixer && opts.dt) {
@@ -871,7 +1194,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
   const slotOffset = (opts.slot || 0) * 1.7;
   const t = time + slotOffset;
 
-  // Default neutral targets
   let hipY = 0.95;
   let hipRotX = 0;
   let hipRotY = 0;
@@ -885,11 +1207,9 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
   let headRotY = 0.22;
   let headRotZ = 0;
 
-  // Guard / fighting stance arm defaults
   let shLX = -0.75, shLY = 0.25, shLZ = -0.22, elLX = -1.35;
   let shRX = -0.82, shRY = -0.25, shRZ = 0.22, elRX = -1.45;
 
-  // Stance legs
   let lgLX = -0.14, lgLZ = -0.06, knLX = 0.24;
   let lgRX = 0.16, lgRZ = 0.06, knRX = 0.22;
 
@@ -907,7 +1227,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       shRX = -0.92 - b * 0.06;
       break;
     }
-
     case 'walk': {
       const w = Math.sin(t * 13.5);
       hipY = 0.93 + Math.abs(w) * 0.035;
@@ -923,7 +1242,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       elRX = -1.1;
       break;
     }
-
     case 'jump': {
       hipY = 0.98;
       chestRotX = 0.18;
@@ -937,7 +1255,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       elRX = -0.85;
       break;
     }
-
     case 'crouch': {
       hipY = 0.66;
       chestRotX = 0.32;
@@ -949,7 +1266,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       shRX = -1.05;
       break;
     }
-
     case 'block': {
       hipY = 0.88;
       chestRotX = 0.16;
@@ -967,9 +1283,7 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = 0.26;
       break;
     }
-
     case 'light': {
-      // Crisp right cross punch with torso twist!
       hipY = 0.91;
       chestRotY = 0.52;
       chestRotX = 0.18;
@@ -988,34 +1302,30 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = 0.3;
       break;
     }
-
     case 'heavy': {
-      // High power roundhouse kick + weapon swing!
       hipY = 0.95;
       hipRotX = -0.22;
       chestRotX = -0.18;
       chestRotY = 0.48;
-      lgRX = -1.48;
-      lgRZ = 0.28;
+      lgRX = -1.32;
+      lgRZ = 0.24;
       knRX = 0.12;
       lgLX = 0.12;
       knLX = 0.22;
-      shRX = -1.42;
-      elRX = -0.35;
+      shRX = -1.48;
+      elRX = -0.22;
       shLX = -0.85;
       elLX = -1.1;
       mouthScaleY = 2.6;
       browTilt = 0.35;
       break;
     }
-
     case 'signature': {
-      // Dramatic dual-hand energy / weapon thrust
       hipY = 0.89;
       chestRotX = 0.24;
-      chestRotY = 0.38;
-      shRX = -1.58;
-      elRX = -0.12;
+      chestRotY = 0.42;
+      shRX = -1.62;
+      elRX = -0.08;
       shLX = -1.38;
       shLY = 0.35;
       elLX = -0.35;
@@ -1026,9 +1336,7 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = 0.36;
       break;
     }
-
     case 'super': {
-      // Levitating power surge + forward blast
       const p = Math.sin(time * 24) * 0.04;
       hipY = 1.06 + p;
       chestRotX = -0.16;
@@ -1047,7 +1355,21 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = 0.42;
       break;
     }
-
+    case 'taunt': {
+      // Cocky Rayalaseema wave / chest challenge taunt!
+      const w = Math.sin(time * 16) * 0.3;
+      hipY = 0.96;
+      chestRotX = -0.1;
+      chestRotY = 0;
+      headRotY = 0;
+      shRX = -2.1;
+      shRZ = 0.35 + w;
+      elRX = -0.5;
+      shLX = -0.45;
+      elLX = -1.1;
+      mouthScaleY = 2.6;
+      break;
+    }
     case 'hit': {
       hipY = 0.91;
       chestRotX = -0.38;
@@ -1063,9 +1385,7 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = -0.22;
       break;
     }
-
     case 'ko': {
-      // Knocked flat on the corridor floor
       hipY = 0.22;
       hipRotX = -Math.PI / 2 + 0.08;
       chestRotX = -0.12;
@@ -1083,7 +1403,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = -0.25;
       break;
     }
-
     case 'win': {
       const bounce = Math.abs(Math.sin(time * 7)) * 0.08;
       hipY = 0.95 + bounce;
@@ -1099,15 +1418,12 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       mouthScaleY = 2.2;
       break;
     }
-
-    // ================= REFEREE ANIMATIONS =================
     case 'ref_idle': {
       const b = Math.sin(time * 3.4);
       hipY = 0.94 + b * 0.015;
       chestRotX = 0.06;
       chestRotY = opts.lookYaw || 0;
       headRotY = (opts.lookYaw || 0) * 0.8;
-      // Hands poised attentively at sides/chest
       shLX = -0.35;
       shLZ = -0.18;
       elLX = -0.85;
@@ -1120,27 +1436,24 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       knRX = 0.1;
       break;
     }
-
     case 'ref_walk': {
       const w = Math.sin(time * 11);
       hipY = 0.94 + Math.abs(w) * 0.025;
       chestRotY = opts.lookYaw || 0;
-      lgLX = w * 0.42;
-      knLX = Math.max(0.08, -w * 0.35);
-      lgRX = -w * 0.42;
-      knRX = Math.max(0.08, w * 0.35);
-      shLX = -0.3 - w * 0.28;
-      shRX = -0.3 + w * 0.28;
+      lgLX = w * 0.35;
+      knLX = Math.max(0.08, -w * 0.28);
+      lgRX = -w * 0.35;
+      knRX = Math.max(0.08, w * 0.28);
+      shLX = -0.3 - w * 0.25;
+      shRX = -0.3 + w * 0.25;
       elLX = -0.7;
       elRX = -0.7;
       break;
     }
-
     case 'ref_intro': {
-      // Right arm raised high ready to start the round!
       hipY = 0.95;
       chestRotY = 0;
-      headRotY = Math.sin(time * 4) * 0.35; // looks at P1 then P2
+      headRotY = Math.sin(time * 4) * 0.35;
       shRX = -2.85;
       shRZ = 0.15;
       elRX = -0.15;
@@ -1150,9 +1463,7 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       mouthScaleY = 1.8;
       break;
     }
-
     case 'ref_fight_chop': {
-      // Sharp decisive referee "FIGHT!" arm chop downward!
       hipY = 0.89;
       chestRotX = 0.24;
       chestRotY = 0.15;
@@ -1160,16 +1471,14 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       elRX = -0.1;
       shLX = -0.45;
       shLZ = -0.35;
-      lgLX = -0.28;
-      knLX = 0.42;
-      lgRX = 0.25;
+      lgLX = -0.22;
+      knLX = 0.34;
+      lgRX = 0.2;
       mouthScaleY = 2.8;
       browTilt = 0.32;
       break;
     }
-
     case 'ref_react': {
-      // Hands on head / shocked reaction during Super Move!
       const s = Math.sin(time * 18) * 0.06;
       hipY = 0.92;
       chestRotX = -0.14;
@@ -1183,9 +1492,7 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       browTilt = -0.25;
       break;
     }
-
     case 'ref_ko_wave': {
-      // Waving both arms crossed overhead to stop the fight ("K.O.!")
       const wave = Math.sin(time * 15) * 0.55;
       hipY = 0.94;
       shLX = -2.55;
@@ -1197,10 +1504,8 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       mouthScaleY = 2.6;
       break;
     }
-
     case 'ref_point_winner': {
-      // Points extended arm toward the winning fighter!
-      const winDir = opts.winnerDir || -1; // -1 left (P1), +1 right (P2)
+      const winDir = opts.winnerDir || -1;
       hipY = 0.95;
       chestRotY = winDir * -0.28;
       headRotY = winDir * -0.25;
@@ -1220,12 +1525,10 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
       mouthScaleY = 2.2;
       break;
     }
-
     default:
       break;
   }
 
-  // Smooth damping
   const k = opts.instant ? 1.0 : 0.28;
   hips.position.y = damp(hips.position.y, hipY, k);
   hips.rotation.x = damp(hips.rotation.x, hipRotX, k);
@@ -1264,7 +1567,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
     brows[1].rotation.z = damp(brows[1].rotation.z, -browTilt, k);
   }
 
-  // Aura ring pulse
   const showAura = state === 'super' || (opts.meter || 0) >= 100;
   auraRing.material.opacity = damp(auraRing.material.opacity, showAura ? 0.78 : 0.0, 0.2);
   if (showAura) {
@@ -1272,7 +1574,6 @@ export function animateAvatar3DRig(rig, state = 'idle', time = 0, opts = {}) {
     auraRing.scale.set(s, s, 1);
   }
 
-  // Block energy hex shield
   const showShield = state === 'block';
   shieldMesh.material.opacity = damp(shieldMesh.material.opacity, showShield ? 0.44 : 0.0, 0.35);
   shieldMesh.rotation.z = time * 1.8;

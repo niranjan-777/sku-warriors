@@ -1,4 +1,4 @@
-import { ARENA_WIDTH, ARENA_HEIGHT, GROUND_Y, GRAVITY, EMPTY_INPUT } from './types';
+import { ARENA_WIDTH, ARENA_HEIGHT, GROUND_Y, GRAVITY, EMPTY_INPUT, SUPER_STYLES } from './types';
 import { ArenaScene3D } from './scene3d';
 import { soundEngine } from '../audio/soundEngine';
 
@@ -13,10 +13,14 @@ export class FightEngine {
     this.theme = opts.theme;
     this.moves = opts.moves || [];
     this.vfx = opts.vfx || [];
-    this.mode = opts.mode || 'ai'; // 'local' | 'ai' | 'online_host' | 'online_guest' | 'tournament'
+    this.mode = opts.mode || 'ai';
     this.aiDifficulty = opts.aiDifficulty || 'medium';
+    this.modifiers = opts.modifiers || {};
+    this.p1SuperStyle = SUPER_STYLES.find((s) => s.id === opts.superStyleId) || SUPER_STYLES[0];
+    this.interactiveHazards = opts.interactiveHazards !== false;
+
     this.bestOf = opts.bestOf || 3;
-    this.roundTimeMax = opts.roundTime || 99;
+    this.roundTimeMax = this.modifiers.roundTime || opts.roundTime || 99;
     this.screenShakeEnabled = opts.screenShakeEnabled !== false;
     this.onHudUpdate = opts.onHudUpdate || (() => {});
     this.onMatchEnd = opts.onMatchEnd || (() => {});
@@ -35,6 +39,8 @@ export class FightEngine {
     this.lastTs = 0;
     this.time = 0;
     this.hitstop = 0;
+    this.slowMoTimer = 0;
+    this.koZoom = 0;
     this.shake = 0;
     this.camX = 0;
     this.hudAccumulator = 0;
@@ -46,8 +52,8 @@ export class FightEngine {
     this.round = 1;
     this.roundsToWin = Math.ceil(this.bestOf / 2);
     this.wins = [0, 0];
-    this.phase = 'intro'; // intro | fighting | round_over | match_over
-    this.phaseTimer = 1.9;
+    this.phase = 'intro';
+    this.phaseTimer = opts.introDelay || 1.9;
     this.timer = this.roundTimeMax;
 
     this.projectiles = [];
@@ -57,33 +63,43 @@ export class FightEngine {
     this.aiCooldown = 0;
     this.aiDecision = 'approach';
 
+    // Interactive Center Arena Hazard (440V Panel OR ZP School Bell!)
+    this.hazard = {
+      x: ARENA_WIDTH / 2,
+      ready: this.interactiveHazards,
+      cooldown: 0,
+      triggeredTimer: 0,
+    };
+
     this.fighters = [this.createFighterState(0), this.createFighterState(1)];
     this.referee = {
       x: ARENA_WIDTH / 2,
       state: 'ref_intro',
-      stateTimer: 1.9,
+      stateTimer: this.phaseTimer,
       yaw: 0,
       lookYaw: 0,
       winnerDir: -1,
     };
 
-    this.setBanner(`ROUND ${this.round}`, 'SKUCET 3D SHOWDOWN', '#ffb703', 1.15);
+    this.setBanner(`ROUND ${this.round}`, 'ANANTAPUR 3D SHOWDOWN', '#ffb703', 1.15);
     this.emitEvent({ type: 'round_intro', round: this.round });
     soundEngine.playSfx('round');
 
     if (this.refereeData?.enabled !== false) {
       setTimeout(() => {
         if (this.running) soundEngine.triggerFighterEvent(this.refereeData, 'round_start');
-      }, 160);
+      }, 220);
     }
     setTimeout(() => {
       if (this.running) soundEngine.triggerFighterEvent(this.fightersData[0], 'intro');
-    }, 620);
+    }, 780);
   }
 
   createFighterState(slot) {
     const data = this.fightersData[slot];
-    const maxHp = Math.round((data.stats?.hp || 100) * 1.45);
+    const hpMult = this.modifiers.hpMult || 1.0;
+    const maxHp = Math.max(40, Math.round((data.stats?.hp || 100) * 1.45 * hpMult));
+    const startMeter = typeof this.modifiers.startMeter === 'number' ? this.modifiers.startMeter : 25;
     return {
       slot,
       x: slot === 0 ? 340 : 940,
@@ -93,11 +109,12 @@ export class FightEngine {
       facing: slot === 0 ? 1 : -1,
       hp: maxHp,
       maxHp,
-      meter: 25,
+      meter: startMeter,
       state: 'idle',
       stateTimer: 0,
       attackHit: false,
       sigCooldown: 0,
+      tauntCooldown: 0,
       hitFlash: 0,
       combo: 0,
       comboTimer: 0,
@@ -111,11 +128,11 @@ export class FightEngine {
   getVfxById(id) {
     return this.vfx.find((v) => v.id === id) || {
       id: 'fallback',
-      kind: 'projectile',
-      primaryColor: '#ffb703',
-      secondaryColor: '#ffffff',
+      kind: 'electric_arc',
+      primaryColor: '#00f5d4',
+      secondaryColor: '#ffe066',
       screenShake: 12,
-      particleCount: 22,
+      particleCount: 24,
       glow: true,
     };
   }
@@ -131,12 +148,36 @@ export class FightEngine {
     }
   }
 
+  triggerTaunt(slot, tauntObj) {
+    if (!tauntObj || this.phase !== 'fighting') return;
+    const f = this.fighters[slot];
+    if (!f || f.tauntCooldown > 0 || ['hit', 'ko', 'super'].includes(f.state)) return;
+
+    f.tauntCooldown = 3.2;
+    f.state = 'taunt';
+    f.stateTimer = 0.52;
+    f.vx = 0;
+    f.meter = Math.min(100, f.meter + 8);
+
+    const data = this.fightersData[slot];
+    const pitch = data?.audio?.intro?.voicePitch || (data?.gender === 'female' ? 1.2 : 0.98);
+    soundEngine.emitSubtitle(data.name, tauntObj.text, 2200);
+    soundEngine.speakTelugu(tauntObj.text, { rate: 1.06, pitch });
+    this.spawnPopup(f.x, f.y - 210, tauntObj.label.split('•')[1]?.trim() || 'తగ్గేదే లే!', '#ffb703', 24);
+    this.emitEvent({ type: 'taunt', slot, text: tauntObj.text, short: tauntObj.label });
+  }
+
   handleRemoteEvent(evt) {
     if (!evt) return;
     if (evt.type === 'sfx') soundEngine.playSfx(evt.sfx);
     if (evt.type === 'voice') {
       if (evt.slot === 'referee') soundEngine.triggerFighterEvent(this.refereeData, evt.eventId);
       else soundEngine.triggerFighterEvent(this.fightersData[evt.slot], evt.eventId);
+    }
+    if (evt.type === 'taunt') {
+      const data = this.fightersData[evt.slot] || this.fightersData[1];
+      soundEngine.emitSubtitle(data.name, evt.text, 2200);
+      soundEngine.speakTelugu(evt.text);
     }
     if (evt.type === 'banner') this.setBanner(evt.title, evt.subtitle, evt.color, evt.duration || 1.2);
     if (evt.type === 'particles') this.spawnParticles(evt.x, evt.y, evt.color, evt.count || 14);
@@ -150,14 +191,14 @@ export class FightEngine {
     this.timer = snap.timer;
     this.phase = snap.phase;
     this.superFlash = snap.superFlash || 0;
+    this.koZoom = snap.koZoom || 0;
     this.shake = snap.shake || 0;
     this.fighters = snap.fighters.map((sf, idx) => ({
       ...this.fighters[idx],
       ...sf,
     }));
-    if (snap.referee) {
-      this.referee = { ...this.referee, ...snap.referee };
-    }
+    if (snap.referee) this.referee = { ...this.referee, ...snap.referee };
+    if (snap.hazard) this.hazard = { ...this.hazard, ...snap.hazard };
     this.projectiles = snap.projectiles || [];
     this.pushHud();
   }
@@ -201,6 +242,8 @@ export class FightEngine {
       lookYaw: 0,
       winnerDir: -1,
     };
+    this.hazard.ready = this.interactiveHazards;
+    this.hazard.cooldown = 0;
     this.projectiles = [];
     this.particles = [];
     this.popups = [];
@@ -208,11 +251,13 @@ export class FightEngine {
     this.phase = 'intro';
     this.phaseTimer = 1.6;
     this.hitstop = 0;
+    this.slowMoTimer = 0;
+    this.koZoom = 0;
     this.superFlash = 0;
 
     const title = `ROUND ${this.round}`;
-    this.setBanner(title, 'READY?', '#ffb703', 1.1);
-    this.emitEvent({ type: 'banner', title, subtitle: 'READY?', color: '#ffb703', duration: 1.1 });
+    this.setBanner(title, 'రెడీగా ఉండండబ్బా!', '#ffb703', 1.1);
+    this.emitEvent({ type: 'banner', title, subtitle: 'రెడీగా ఉండండబ్బా!', color: '#ffb703', duration: 1.1 });
     this.emitEvent({ type: 'sfx', sfx: 'round' });
     soundEngine.playSfx('round');
 
@@ -250,6 +295,45 @@ export class FightEngine {
       life: 0.9,
       maxLife: 0.9,
     });
+  }
+
+  updateHazard(dt) {
+    if (!this.interactiveHazards) return;
+    if (this.hazard.triggeredTimer > 0) {
+      this.hazard.triggeredTimer -= dt;
+    }
+    if (!this.hazard.ready) {
+      this.hazard.cooldown -= dt;
+      if (this.hazard.cooldown <= 0) {
+        this.hazard.ready = true;
+      }
+    }
+  }
+
+  checkStageHazardTrigger(defenderSlot, attackerSlot) {
+    if (!this.interactiveHazards || !this.hazard.ready || this.phase !== 'fighting') return;
+    const def = this.fighters[defenderSlot];
+    if (Math.abs(def.x - this.hazard.x) < 95) {
+      this.hazard.ready = false;
+      this.hazard.cooldown = 9.0;
+      this.hazard.triggeredTimer = 0.9;
+
+      const isSchoolBell = this.theme?.hazardType === 'school_bell' || this.theme?.blockPreset === 'indian-school';
+      const bonusDmg = 9;
+      def.hp = Math.max(1, def.hp - bonusDmg);
+      def.vy = -260;
+
+      const sfxKind = isSchoolBell ? 'bell' : 'electric';
+      const label = isSchoolBell ? '🔔 BELL RING STUN! -9' : '⚡ 440V PANEL ZAP! -9';
+      const col = isSchoolBell ? '#fbbf24' : '#00f5d4';
+
+      soundEngine.playSfx(sfxKind);
+      this.emitEvent({ type: 'sfx', sfx: sfxKind });
+      this.spawnParticles(this.hazard.x, GROUND_Y - 125, col, 28);
+      this.spawnPopup(this.hazard.x, GROUND_Y - 210, label, col, 24);
+      this.emitEvent({ type: 'popup', x: this.hazard.x, y: GROUND_Y - 210, text: label, color: col, size: 24 });
+      this.fighters[attackerSlot].meter = Math.min(100, this.fighters[attackerSlot].meter + 10);
+    }
   }
 
   updateReferee(dt) {
@@ -295,7 +379,7 @@ export class FightEngine {
     const diffMap = {
       easy: { react: 0.55, aggro: 0.35, blockChance: 0.14, specialChance: 0.015 },
       medium: { react: 0.32, aggro: 0.62, blockChance: 0.32, specialChance: 0.032 },
-      hard: { react: 0.18, aggro: 0.85, blockChance: 0.52, specialChance: 0.055 },
+      hard: { react: 0.18, aggro: 0.86, blockChance: 0.52, specialChance: 0.058 },
     };
     const cfg = diffMap[this.aiDifficulty] || diffMap.medium;
 
@@ -345,21 +429,29 @@ export class FightEngine {
     this.inputs[1] = inp;
   }
 
-  dealDamage(attackerSlot, defenderSlot, baseDmg, knockback, isSpecial = false, vfxColor = '#ffb703') {
+  dealDamage(attackerSlot, defenderSlot, baseDmg, knockback, isSpecial = false, vfxColor = '#ffb703', isElectric = false) {
     const atk = this.fighters[attackerSlot];
     const def = this.fighters[defenderSlot];
     if (def.state === 'ko' || this.phase !== 'fighting') return;
 
     const atkPower = (this.fightersData[attackerSlot].stats?.power || 80) / 80;
     const defArmor = (this.fightersData[defenderSlot].stats?.defense || 75) / 100;
-    const scaled = Math.max(4, Math.round(baseDmg * atkPower * (1.12 - defArmor * 0.25)));
+    const muddaMult = isSpecial ? (this.modifiers.specialDamageMult || 1.0) : 1.0;
+    const styleDmgMult = attackerSlot === 0 && isSpecial ? (this.p1SuperStyle.dmgMult || 1.0) : 1.0;
+
+    const scaled = Math.max(
+      4,
+      Math.round(baseDmg * atkPower * muddaMult * styleDmgMult * (1.12 - defArmor * 0.25))
+    );
 
     const blocked = def.state === 'block' && !isSpecial;
     const dmg = blocked ? Math.max(2, Math.round(scaled * 0.25)) : scaled;
 
     def.hp = Math.max(0, def.hp - dmg);
-    def.hitFlash = 0.12;
-    atk.meter = Math.min(100, atk.meter + (blocked ? 6 : isSpecial ? 14 : 11));
+    def.hitFlash = 0.14;
+
+    const styleMeterMult = attackerSlot === 0 ? (this.p1SuperStyle.meterMult || 1.0) : 1.0;
+    atk.meter = Math.min(100, atk.meter + Math.round((blocked ? 6 : isSpecial ? 14 : 11) * styleMeterMult));
     def.meter = Math.min(100, def.meter + (blocked ? 8 : 7));
 
     const pushDir = atk.x <= def.x ? 1 : -1;
@@ -372,9 +464,11 @@ export class FightEngine {
       atk.combo += 1;
       atk.comboTimer = 1.65;
       this.hitstop = isSpecial ? 0.085 : 0.04;
-      this.shake = this.screenShakeEnabled ? (isSpecial ? 16 : 8) : 0;
-      soundEngine.playSfx(isSpecial ? 'heavy' : baseDmg >= 14 ? 'heavy' : 'light');
-      this.emitEvent({ type: 'sfx', sfx: isSpecial ? 'heavy' : 'light' });
+      this.shake = this.screenShakeEnabled ? (isSpecial ? 17 : 8) : 0;
+
+      const sfxName = isElectric ? 'electric' : isSpecial ? 'heavy' : baseDmg >= 14 ? 'heavy' : 'light';
+      soundEngine.playSfx(sfxName);
+      this.emitEvent({ type: 'sfx', sfx: sfxName });
 
       if (Math.random() < 0.38 && !isSpecial) {
         soundEngine.triggerFighterEvent(this.fightersData[defenderSlot], 'hit');
@@ -382,6 +476,11 @@ export class FightEngine {
       }
       this.spawnPopup(def.x, def.y - 165, `-${dmg}`, vfxColor, isSpecial ? 38 : 28);
       this.emitEvent({ type: 'popup', x: def.x, y: def.y - 165, text: `-${dmg}`, color: vfxColor, size: isSpecial ? 38 : 28 });
+
+      // Check if defender got knocked into the charged Arena Hazard!
+      if (def.hp > 0) {
+        this.checkStageHazardTrigger(defenderSlot, attackerSlot);
+      }
     } else {
       soundEngine.playSfx('block');
       this.emitEvent({ type: 'sfx', sfx: 'block' });
@@ -389,8 +488,8 @@ export class FightEngine {
       this.emitEvent({ type: 'popup', x: def.x, y: def.y - 155, text: 'BLOCK!', color: '#00f5d4', size: 22 });
     }
 
-    this.spawnParticles(def.x, def.y - 110, blocked ? '#00f5d4' : vfxColor, isSpecial ? 26 : 14);
-    this.emitEvent({ type: 'particles', x: def.x, y: def.y - 110, color: blocked ? '#00f5d4' : vfxColor, count: isSpecial ? 26 : 14 });
+    this.spawnParticles(def.x, def.y - 110, blocked ? '#00f5d4' : vfxColor, isSpecial ? 28 : 15);
+    this.emitEvent({ type: 'particles', x: def.x, y: def.y - 110, color: blocked ? '#00f5d4' : vfxColor, count: isSpecial ? 28 : 15 });
 
     if (def.hp <= 0) {
       this.finishRound(attackerSlot, 'K.O.!');
@@ -401,17 +500,21 @@ export class FightEngine {
     if (this.phase === 'round_over' || this.phase === 'match_over') return;
     const loserSlot = winnerSlot === 0 ? 1 : 0;
     this.fighters[loserSlot].state = 'ko';
-    this.fighters[loserSlot].vx = (this.fighters[winnerSlot].x < this.fighters[loserSlot].x ? 1 : -1) * 320;
-    this.fighters[loserSlot].vy = -340;
+    this.fighters[loserSlot].vx = (this.fighters[winnerSlot].x < this.fighters[loserSlot].x ? 1 : -1) * 340;
+    this.fighters[loserSlot].vy = -380;
     this.fighters[winnerSlot].state = 'win';
     this.wins[winnerSlot] += 1;
 
-    // Referee blows whistle, waves arms for KO, then points to the winning fighter!
     this.referee.state = 'ref_ko_wave';
-    this.referee.stateTimer = 0.95;
+    this.referee.stateTimer = 1.05;
     this.referee.winnerDir = this.fighters[winnerSlot].x < this.referee.x ? -1 : 1;
 
-    this.hitstop = 0.14;
+    // Cinematic FightKaro Slow-Mo K.O. Zoom Replay!
+    if (reason === 'K.O.!') {
+      this.slowMoTimer = 1.15;
+      this.koZoom = 1.35;
+    }
+    this.hitstop = 0.12;
     this.shake = this.screenShakeEnabled ? 22 : 0;
     soundEngine.playSfx('ko');
     soundEngine.playSfx('whistle');
@@ -430,11 +533,11 @@ export class FightEngine {
     setTimeout(() => {
       if (!this.running) return;
       soundEngine.triggerFighterEvent(this.fightersData[winnerSlot], 'win');
-    }, 680);
+    }, 820);
 
     if (this.wins[winnerSlot] >= this.roundsToWin) {
       this.phase = 'match_over';
-      this.phaseTimer = 2.6;
+      this.phaseTimer = 2.8;
       setTimeout(() => {
         if (!this.running) return;
         this.onMatchEnd({
@@ -443,10 +546,10 @@ export class FightEngine {
           loser: this.fightersData[loserSlot],
           wins: [...this.wins],
         });
-      }, 2200);
+      }, 2400);
     } else {
       this.phase = 'round_over';
-      this.phaseTimer = 2.6;
+      this.phaseTimer = 2.8;
     }
     this.pushHud();
   }
@@ -455,8 +558,18 @@ export class FightEngine {
     const f = this.fighters[slot];
     const vfx = this.getVfxById(move?.vfxId);
     const dir = f.facing;
-    const damage = move?.damage || (isSuper ? 34 : 16);
-    const knockback = move?.knockback || (isSuper ? 680 : 420);
+    const damage = move?.damage || (isSuper ? 35 : 17);
+    const knockback = move?.knockback || (isSuper ? 700 : 440);
+
+    // Apply P1 Equipped Super Style color overrides on Super Moves!
+    const useStyleOverride = isSuper && slot === 0 && this.p1SuperStyle.primaryOverride;
+    const primaryColor = useStyleOverride ? this.p1SuperStyle.primaryOverride : vfx.primaryColor;
+    const secondaryColor = useStyleOverride ? this.p1SuperStyle.secondaryOverride : vfx.secondaryColor;
+    const isElectric = ['electric_arc', 'overload_dome', 'spark_shower'].includes(vfx.kind);
+
+    if (isElectric) {
+      soundEngine.playSfx('electric');
+    }
 
     if (vfx.kind === 'beam') {
       this.projectiles.push({
@@ -465,16 +578,17 @@ export class FightEngine {
         x: f.x + dir * 48,
         y: f.y - 118,
         vx: dir * 10,
-        beamLength: Math.max(420, move?.range || 520),
-        height: isSuper ? 68 : 42,
+        beamLength: Math.max(420, move?.range || 540),
+        height: isSuper ? 68 : 44,
         damage,
         knockback,
         isSpecial: true,
-        primaryColor: vfx.primaryColor,
-        secondaryColor: vfx.secondaryColor,
+        isElectric: true,
+        primaryColor,
+        secondaryColor,
         glow: vfx.glow,
-        life: isSuper ? 0.55 : 0.34,
-        maxLife: isSuper ? 0.55 : 0.34,
+        life: isSuper ? 0.56 : 0.35,
+        maxLife: isSuper ? 0.56 : 0.35,
         hitTargets: [],
       });
     } else if (vfx.kind === 'shockwave') {
@@ -484,12 +598,13 @@ export class FightEngine {
         x: f.x + dir * 95,
         y: GROUND_Y - 14,
         vx: dir * 240,
-        radius: isSuper ? 140 : 95,
+        radius: isSuper ? 145 : 95,
         damage,
         knockback,
         isSpecial: true,
-        primaryColor: vfx.primaryColor,
-        secondaryColor: vfx.secondaryColor,
+        isElectric,
+        primaryColor,
+        secondaryColor,
         glow: vfx.glow,
         life: 0.58,
         maxLife: 0.58,
@@ -502,12 +617,13 @@ export class FightEngine {
         x: f.x + dir * 70,
         y: GROUND_Y - 24,
         vx: dir * 560,
-        radius: 62,
+        radius: 64,
         damage,
         knockback,
         isSpecial: true,
-        primaryColor: vfx.primaryColor,
-        secondaryColor: vfx.secondaryColor,
+        isElectric,
+        primaryColor,
+        secondaryColor,
         glow: vfx.glow,
         life: 1.15,
         maxLife: 1.15,
@@ -516,19 +632,20 @@ export class FightEngine {
     } else {
       this.projectiles.push({
         owner: slot,
-        kind: 'projectile',
+        kind: vfx.kind || 'projectile',
         x: f.x + dir * 64,
         y: f.y - 115,
-        vx: dir * (isSuper ? 860 : 720),
-        radius: isSuper ? 44 : 28,
+        vx: dir * (isSuper ? 860 : 730),
+        radius: isSuper ? 52 : 34,
         damage,
         knockback,
         isSpecial: true,
-        primaryColor: vfx.primaryColor,
-        secondaryColor: vfx.secondaryColor,
+        isElectric,
+        primaryColor,
+        secondaryColor,
         glow: vfx.glow,
-        life: 1.35,
-        maxLife: 1.35,
+        life: 1.3,
+        maxLife: 1.3,
         hitTargets: [],
       });
     }
@@ -536,7 +653,7 @@ export class FightEngine {
     if (this.screenShakeEnabled) {
       this.shake = Math.max(this.shake, vfx.screenShake || 10);
     }
-    this.spawnParticles(f.x + dir * 55, f.y - 115, vfx.primaryColor, vfx.particleCount || 20);
+    this.spawnParticles(f.x + dir * 55, f.y - 115, primaryColor, vfx.particleCount || 22);
   }
 
   updateFighter(slot, dt) {
@@ -548,6 +665,7 @@ export class FightEngine {
 
     f.hitFlash = Math.max(0, f.hitFlash - dt);
     f.sigCooldown = Math.max(0, f.sigCooldown - dt);
+    f.tauntCooldown = Math.max(0, (f.tauntCooldown || 0) - dt);
     if (f.comboTimer > 0) {
       f.comboTimer -= dt;
       if (f.comboTimer <= 0) f.combo = 0;
@@ -559,7 +677,7 @@ export class FightEngine {
 
     const canAct =
       this.phase === 'fighting' &&
-      !['hit', 'ko', 'win', 'light', 'heavy', 'signature', 'super'].includes(f.state);
+      !['hit', 'ko', 'win', 'light', 'heavy', 'signature', 'super', 'taunt'].includes(f.state);
 
     if (f.stateTimer > 0) {
       f.stateTimer -= dt;
@@ -585,13 +703,13 @@ export class FightEngine {
         this.superFlash = 0.55;
         this.hitstop = 0.14;
 
-        // Referee reacts shocked in 3D!
         this.referee.state = 'ref_react';
-        this.referee.stateTimer = 0.85;
+        this.referee.stateTimer = 0.9;
 
         const callText = superMove?.callText || 'SUPER MOVE!';
-        this.setBanner(callText, data.name.toUpperCase(), data.auraColor || '#ffb703', 1.25);
-        this.emitEvent({ type: 'banner', title: callText, subtitle: data.name.toUpperCase(), color: data.auraColor || '#ffb703', duration: 1.25 });
+        const bannerCol = (slot === 0 && this.p1SuperStyle.primaryOverride) || data.auraColor || '#ffb703';
+        this.setBanner(callText, data.name.toUpperCase(), bannerCol, 1.25);
+        this.emitEvent({ type: 'banner', title: callText, subtitle: data.name.toUpperCase(), color: bannerCol, duration: 1.25 });
         soundEngine.playSfx('super');
         this.emitEvent({ type: 'sfx', sfx: 'super' });
         soundEngine.triggerFighterEvent(data, 'super');
@@ -645,8 +763,10 @@ export class FightEngine {
       f.vx *= Math.pow(0.06, dt);
     }
 
+    const isElecProp = ['screwdriver', 'pliers', 'multimeter', 'soldering_iron', 'copper_coil'].includes(data.prop);
+
     if ((f.state === 'light' || f.state === 'heavy') && !f.attackHit && f.stateTimer < (f.state === 'heavy' ? 0.22 : 0.13)) {
-      const reach = f.state === 'heavy' ? 152 : 122;
+      const reach = f.state === 'heavy' ? 156 : 124;
       const distX = Math.abs(opp.x - f.x);
       const distY = Math.abs(opp.y - f.y);
       const facingCorrect = (opp.x - f.x) * f.facing >= -24;
@@ -658,7 +778,8 @@ export class FightEngine {
           f.state === 'heavy' ? 14 : 8,
           f.state === 'heavy' ? 380 : 210,
           false,
-          data.secondaryColor || '#ffb703'
+          isElecProp && f.state === 'heavy' ? '#00f5d4' : data.secondaryColor || '#ffb703',
+          isElecProp && f.state === 'heavy'
         );
       }
     }
@@ -709,12 +830,12 @@ export class FightEngine {
           hit = opp.x >= xMin - 32 && opp.x <= xMax + 32 && Math.abs(opp.y - 105 - p.y) < 95;
         } else {
           const r = p.radius || 36;
-          hit = Math.abs(opp.x - p.x) < r + 42 && Math.abs(opp.y - 95 - p.y) < r + 88;
+          hit = Math.abs(opp.x - p.x) < r + 44 && Math.abs(opp.y - 95 - p.y) < r + 88;
         }
         if (hit) {
           p.hitTargets.push(oppSlot);
-          this.dealDamage(p.owner, oppSlot, p.damage, p.knockback, p.isSpecial, p.primaryColor);
-          if (p.kind === 'projectile') p.life = 0;
+          this.dealDamage(p.owner, oppSlot, p.damage, p.knockback, p.isSpecial, p.primaryColor, p.isElectric);
+          if (!['beam', 'shockwave', 'tornado'].includes(p.kind)) p.life = 0;
         }
       }
 
@@ -742,13 +863,23 @@ export class FightEngine {
     }
   }
 
-  tick(dt) {
+  tick(rawDt) {
+    // Apply dramatic FightKaro Slow-Mo time dilation during K.O. zoom!
+    let dt = rawDt;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      dt = rawDt * 0.24;
+    }
+    if (this.koZoom > 0) {
+      this.koZoom = Math.max(0, this.koZoom - rawDt);
+    }
+
     this.time += dt;
-    this.shake = Math.max(0, this.shake - dt * 52);
-    this.superFlash = Math.max(0, this.superFlash - dt);
+    this.shake = Math.max(0, this.shake - rawDt * 52);
+    this.superFlash = Math.max(0, this.superFlash - rawDt);
 
     const mid = (this.fighters[0].x + this.fighters[1].x) / 2 - ARENA_WIDTH / 2;
-    this.camX += (mid - this.camX) * Math.min(1, dt * 6);
+    this.camX += (mid - this.camX) * Math.min(1, rawDt * 6);
 
     if (this.mode === 'online_guest') {
       this.updateEffects(dt);
@@ -756,13 +887,13 @@ export class FightEngine {
     }
 
     if (this.hitstop > 0) {
-      this.hitstop -= dt;
+      this.hitstop -= rawDt;
       this.updateEffects(dt * 0.35);
       return;
     }
 
     if (this.phase === 'intro') {
-      this.phaseTimer -= dt;
+      this.phaseTimer -= rawDt;
       if (this.phaseTimer <= 0) {
         this.phase = 'fighting';
         this.referee.state = 'ref_fight_chop';
@@ -773,8 +904,8 @@ export class FightEngine {
           soundEngine.triggerFighterEvent(this.refereeData, 'fight_call');
           this.emitEvent({ type: 'voice', slot: 'referee', eventId: 'fight_call' });
         }
-        this.setBanner('FIGHT!', 'లెట్స్ గో!', '#00f5d4', 0.8);
-        this.emitEvent({ type: 'banner', title: 'FIGHT!', subtitle: 'లెట్స్ గో!', color: '#00f5d4', duration: 0.8 });
+        this.setBanner('FIGHT!', 'తగ్గేదే లే సామీ!', '#00f5d4', 0.8);
+        this.emitEvent({ type: 'banner', title: 'FIGHT!', subtitle: 'తగ్గేదే లే సామీ!', color: '#00f5d4', duration: 0.8 });
       }
     } else if (this.phase === 'fighting') {
       this.timer = Math.max(0, this.timer - dt);
@@ -782,16 +913,17 @@ export class FightEngine {
         const winnerSlot = this.fighters[0].hp >= this.fighters[1].hp ? 0 : 1;
         this.finishRound(winnerSlot, 'TIME UP!');
       }
-      if (this.mode === 'ai' || this.mode === 'tournament') {
+      if (this.mode === 'ai' || this.mode === 'tournament' || this.mode === 'daily_mudda') {
         this.updateAi(dt);
       }
     } else if (this.phase === 'round_over') {
-      this.phaseTimer -= dt;
+      this.phaseTimer -= rawDt;
       if (this.phaseTimer <= 0) {
         this.resetRound();
       }
     }
 
+    this.updateHazard(dt);
     this.updateFighter(0, dt);
     this.updateFighter(1, dt);
     this.resolveBodyPush();
@@ -799,14 +931,14 @@ export class FightEngine {
     this.updateProjectiles(dt);
     this.updateEffects(dt);
 
-    this.hudAccumulator += dt;
+    this.hudAccumulator += rawDt;
     if (this.hudAccumulator >= 0.066) {
       this.hudAccumulator = 0;
       this.pushHud();
     }
 
     if (this.mode === 'online_host' && this.onSendState) {
-      this.netAccumulator += dt;
+      this.netAccumulator += rawDt;
       if (this.netAccumulator >= 0.04) {
         this.netAccumulator = 0;
         this.onSendState({
@@ -815,7 +947,9 @@ export class FightEngine {
           timer: this.timer,
           phase: this.phase,
           superFlash: this.superFlash,
+          koZoom: this.koZoom,
           shake: this.shake,
+          hazard: this.hazard,
           referee: {
             x: Math.round(this.referee.x),
             state: this.referee.state,
@@ -853,6 +987,8 @@ export class FightEngine {
       roundsToWin: this.roundsToWin,
       timer: Math.ceil(this.timer),
       phase: this.phase,
+      slowMo: this.slowMoTimer > 0,
+      hazardReady: this.hazard.ready,
       p1: {
         hp: this.fighters[0].hp,
         maxHp: this.fighters[0].maxHp,
@@ -871,20 +1007,20 @@ export class FightEngine {
   }
 
   render(dt) {
-    // 1. Render full 3D Stage, 3D Fighters, 3D Referee & 3D VFX
     this.scene3d.renderFrame({
       time: this.time,
       dt,
       camX: this.camX,
       shake: this.shake,
       superFlash: this.superFlash,
+      koZoom: this.koZoom,
+      hazard: this.hazard,
       fighters: this.fighters,
       referee: this.referee,
       projectiles: this.projectiles,
       particles: this.particles,
     });
 
-    // 2. Render crisp floating 2D damage & callout numbers projected from 3D world space
     if (this.overlayCtx) {
       const ctx = this.overlayCtx;
       ctx.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);

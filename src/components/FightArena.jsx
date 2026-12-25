@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, RotateCcw, Keyboard, Smartphone, Wifi } from 'lucide-react';
-import { ARENA_WIDTH, ARENA_HEIGHT, DEFAULT_CONTROLS_P1, DEFAULT_CONTROLS_P2, EMPTY_INPUT } from '../game/types';
+import { ArrowLeft, RotateCcw, Keyboard, Smartphone, Wifi, Zap, Coins, MessageSquare } from 'lucide-react';
+import {
+  ARENA_WIDTH,
+  ARENA_HEIGHT,
+  DEFAULT_CONTROLS_P1,
+  DEFAULT_CONTROLS_P2,
+  EMPTY_INPUT,
+  ANANTAPUR_TAUNTS,
+} from '../game/types';
 import { FightEngine } from '../game/engine';
 import { soundEngine } from '../audio/soundEngine';
 import FighterAvatar from './FighterAvatar';
@@ -8,6 +15,8 @@ import FighterAvatar from './FighterAvatar';
 export default function FightArena({
   cms,
   matchConfig,
+  playerProfile,
+  onAwardMatch,
   socket = null,
   roomCode = null,
   onExit,
@@ -22,12 +31,18 @@ export default function FightArena({
   const cmsRef = useRef(cms);
   cmsRef.current = cms;
 
+  const showIntroInitially = cms.settings.vsIntroEnabled !== false;
+  const [vsIntroActive, setVsIntroActive] = useState(showIntroInitially);
+  const [rewardInfo, setRewardInfo] = useState(null);
+
   const [hud, setHud] = useState({
     round: 1,
     wins: [0, 0],
     roundsToWin: Math.ceil((cms.settings.bestOf || 3) / 2),
-    timer: cms.settings.roundTime || 99,
+    timer: matchConfig.modifiers?.roundTime || cms.settings.roundTime || 99,
     phase: 'intro',
+    slowMo: false,
+    hazardReady: true,
     p1: { hp: 100, maxHp: 100, meter: 25, combo: 0, sigReady: true },
     p2: { hp: 100, maxHp: 100, meter: 25, combo: 0, sigReady: true },
   });
@@ -36,7 +51,7 @@ export default function FightArena({
   const [result, setResult] = useState(null);
   const [showTouch, setShowTouch] = useState(false);
 
-  const { p1, p2, theme, mode, aiDifficulty } = matchConfig;
+  const { p1, p2, theme, mode, aiDifficulty, modifiers, mudda } = matchConfig;
   const isOnlineHost = mode === 'online_host';
   const isOnlineGuest = mode === 'online_guest';
 
@@ -44,6 +59,13 @@ export default function FightArena({
     const isCoarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (isCoarse) setShowTouch(true);
   }, []);
+
+  // Auto-dismiss FightKaro VS Intro screen after 2.1s
+  useEffect(() => {
+    if (!vsIntroActive) return undefined;
+    const timer = setTimeout(() => setVsIntroActive(false), 2150);
+    return () => clearTimeout(timer);
+  }, [vsIntroActive]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -62,7 +84,11 @@ export default function FightArena({
       vfx: currentCms.vfx,
       mode,
       aiDifficulty,
-      bestOf: currentCms.settings.bestOf || 3,
+      modifiers,
+      superStyleId: playerProfile?.equippedStyleId || 'style-default',
+      interactiveHazards: currentCms.settings.interactiveHazards !== false,
+      introDelay: showIntroInitially ? 2.6 : 1.7,
+      bestOf: mudda ? 1 : currentCms.settings.bestOf || 3,
       roundTime: currentCms.settings.roundTime || 99,
       screenShakeEnabled: currentCms.settings.screenShakeEnabled !== false,
       onHudUpdate: (nextHud) => setHud(nextHud),
@@ -74,6 +100,16 @@ export default function FightArena({
       },
       onMatchEnd: (res) => {
         setResult(res);
+        if (onAwardMatch) {
+          const playerSlot = isOnlineGuest ? 1 : 0;
+          const won = res.winnerSlot === playerSlot;
+          const reward = onAwardMatch({
+            won,
+            bonusCoins: mudda ? mudda.rewardCoins : mode === 'tournament' ? 60 : 0,
+            muddaId: mudda?.id || null,
+          });
+          setRewardInfo(reward);
+        }
       },
       onSendState: isOnlineHost && socket
         ? (snap) => socket.emit('fight:state', snap)
@@ -86,7 +122,6 @@ export default function FightArena({
     engineRef.current = engine;
     engine.start();
 
-    // Online Socket Listeners
     const onRemoteInput = ({ input }) => {
       if (isOnlineHost && engineRef.current) {
         engineRef.current.setInput(1, input);
@@ -129,6 +164,15 @@ export default function FightArena({
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
+      // Number keys 1-4 trigger Anantapur Telugu Taunts!
+      if (down) {
+        const taunt = ANANTAPUR_TAUNTS.find((t) => t.key === e.code);
+        if (taunt && engineRef.current) {
+          engineRef.current.triggerTaunt(isOnlineGuest ? 1 : 0, taunt);
+          return;
+        }
+      }
+
       let changed = false;
       Object.entries(DEFAULT_CONTROLS_P1).forEach(([action, code]) => {
         if (e.code === code) {
@@ -144,7 +188,6 @@ export default function FightArena({
           }
         });
       }
-      // Allow single-player users to also use Arrow keys for P1
       if (mode !== 'local') {
         const arrowMap = {
           ArrowLeft: 'left',
@@ -194,16 +237,28 @@ export default function FightArena({
 
   const p1Pct = Math.max(0, Math.min(100, (hud.p1.hp / Math.max(1, hud.p1.maxHp)) * 100));
   const p2Pct = Math.max(0, Math.min(100, (hud.p2.hp / Math.max(1, hud.p2.maxHp)) * 100));
+  const isSchoolStage = theme?.hazardType === 'school_bell' || theme?.blockPreset === 'indian-school';
 
   return (
     <div className="relative flex min-h-[calc(100vh-64px)] flex-col bg-sku-ink">
       {/* Top Bar Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-sku-panel px-4 py-1.5 text-xs">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={onExit} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 font-bold hover:bg-white/20">
             <ArrowLeft className="h-3.5 w-3.5" /> Exit
           </button>
           <span className="font-bold text-sku-gold">{theme.name}</span>
+          {mudda && (
+            <span className="rounded-full border border-pink-400/50 bg-pink-500/20 px-2.5 py-0.5 text-[10px] font-black text-pink-200">
+              ⚡ {mudda.title}
+            </span>
+          )}
+          {hud.hazardReady && (
+            <span className="hidden items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-200 sm:inline-flex">
+              <Zap className="h-3 w-3" />
+              {isSchoolStage ? 'Center School Bell Charged!' : 'Center 440V Panel Charged!'}
+            </span>
+          )}
           {roomCode && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 font-bold text-emerald-300">
               <Wifi className="h-3 w-3" /> {roomCode}
@@ -220,7 +275,7 @@ export default function FightArena({
       </div>
 
       {/* Arena Container */}
-      <div className="relative mx-auto flex w-full max-w-7xl flex-1 items-center justify-center p-2 sm:p-4">
+      <div className="relative mx-auto flex w-full max-w-7xl flex-1 items-center justify-center p-2 sm:p-3">
         <div className="relative w-full overflow-hidden rounded-2xl border-4 border-black shadow-[0_12px_40px_rgba(0,0,0,0.8)]">
           <canvas
             ref={canvasRef}
@@ -235,12 +290,65 @@ export default function FightArena({
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
 
+          {/* Cinematic Slow-Motion K.O. Letterbox Bars */}
+          {hud.slowMo && (
+            <>
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-black/90 transition-all" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-black/90 transition-all" />
+              <div className="pointer-events-none absolute right-4 bottom-12 rounded-lg border border-pink-400 bg-pink-600/90 px-3 py-1 font-display text-xs tracking-widest text-white animate-pulse">
+                🎬 SLOW-MO K.O. REPLAY
+              </div>
+            </>
+          )}
+
+          {/* FightKaro Cinematic Split-Screen VS Showdown Intro */}
+          {vsIntroActive && (
+            <div
+              onClick={() => setVsIntroActive(false)}
+              className="absolute inset-0 z-30 flex cursor-pointer flex-col justify-between overflow-hidden bg-gradient-to-br from-[#2b0918] via-sku-ink to-[#062436] p-4 sm:p-8"
+            >
+              <div className="text-center">
+                <span className="rounded-full border border-sku-gold/50 bg-amber-500/20 px-3 py-1 text-[10px] font-black uppercase tracking-[0.25em] text-sku-gold">
+                  {mudda ? mudda.badge : `${theme.name} • ANANTAPUR`}
+                </span>
+              </div>
+
+              <div className="my-auto grid grid-cols-11 items-center gap-2 sm:gap-4">
+                <div className="col-span-5 flex flex-col items-center text-center animate-slam-in">
+                  <FighterAvatar fighter={p1} size="xl" className="border-sku-gold shadow-glowGold" />
+                  <div className="mt-2 font-display text-lg text-sku-gold text-stroke sm:text-3xl">{p1.name}</div>
+                  <div className="text-[11px] font-bold uppercase text-white/75">{p1.dept}</div>
+                  <div className="mt-1 line-clamp-2 font-telugu text-xs font-bold text-amber-200 sm:text-sm">
+                    "{p1.catchphrase}"
+                  </div>
+                </div>
+
+                <div className="col-span-1 flex flex-col items-center justify-center">
+                  <div className="font-display text-3xl text-white text-stroke-lg sm:text-6xl">VS</div>
+                </div>
+
+                <div className="col-span-5 flex flex-col items-center text-center animate-slam-in">
+                  <FighterAvatar fighter={p2} size="xl" className="border-cyan-400 shadow-glowCyan" />
+                  <div className="mt-2 font-display text-lg text-cyan-300 text-stroke sm:text-3xl">{p2.name}</div>
+                  <div className="text-[11px] font-bold uppercase text-white/75">{p2.dept}</div>
+                  <div className="mt-1 line-clamp-2 font-telugu text-xs font-bold text-cyan-100 sm:text-sm">
+                    "{p2.catchphrase}"
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-center text-[10px] font-bold uppercase tracking-widest text-white/50">
+                Tap anywhere to skip intro
+              </div>
+            </div>
+          )}
+
           {/* ARCADE HUD OVERLAY */}
           <div className="pointer-events-none absolute inset-x-0 top-0 p-2 sm:p-4">
             <div className="grid grid-cols-12 items-start gap-2 sm:gap-3">
               {/* P1 HUD */}
               <div className="col-span-5 flex items-start gap-2">
-                <FighterAvatar fighter={p1} size="md" className="hidden sm:block border-sku-gold" />
+                <FighterAvatar fighter={p1} size="md" className="hidden border-sku-gold sm:block" />
                 <div className="min-w-0 flex-1">
                   <div className="mb-1 flex items-center justify-between">
                     <span className="truncate font-display text-xs text-white text-stroke sm:text-base">
@@ -260,7 +368,7 @@ export default function FightArena({
                   <div className="h-4 overflow-hidden rounded-full border-2 border-black bg-black/75 sm:h-6">
                     <div
                       className={`h-full transition-all duration-100 ${
-                        p1Pct > 35 ? 'bg-gradient-to-r from-amber-500 to-lime-400' : 'bg-gradient-to-r from-red-600 to-orange-500 animate-pulse'
+                        p1Pct > 35 ? 'bg-gradient-to-r from-amber-500 to-lime-400' : 'animate-pulse bg-gradient-to-r from-red-600 to-orange-500'
                       }`}
                       style={{ width: `${p1Pct}%` }}
                     />
@@ -270,13 +378,13 @@ export default function FightArena({
                       <div
                         className={`h-full transition-all ${
                           hud.p1.meter >= 100
-                            ? 'bg-gradient-to-r from-pink-500 via-amber-300 to-cyan-300 animate-pulse'
+                            ? 'animate-pulse bg-gradient-to-r from-pink-500 via-amber-300 to-cyan-300'
                             : 'bg-gradient-to-r from-cyan-500 to-blue-400'
                         }`}
                         style={{ width: `${hud.p1.meter}%` }}
                       />
                     </div>
-                    <span className={`text-[10px] font-black ${hud.p1.meter >= 100 ? 'text-sku-gold animate-pulse' : 'text-cyan-300'}`}>
+                    <span className={`text-[10px] font-black ${hud.p1.meter >= 100 ? 'animate-pulse text-sku-gold' : 'text-cyan-300'}`}>
                       {hud.p1.meter >= 100 ? 'SUPER READY [J]' : `${Math.round(hud.p1.meter)}%`}
                     </span>
                   </div>
@@ -300,7 +408,7 @@ export default function FightArena({
 
               {/* P2 HUD */}
               <div className="col-span-5 flex flex-row-reverse items-start gap-2">
-                <FighterAvatar fighter={p2} size="md" className="hidden sm:block border-cyan-400" />
+                <FighterAvatar fighter={p2} size="md" className="hidden border-cyan-400 sm:block" />
                 <div className="min-w-0 flex-1 text-right">
                   <div className="mb-1 flex items-center justify-between">
                     <div className="flex gap-1">
@@ -320,20 +428,20 @@ export default function FightArena({
                   <div className="flex h-4 justify-end overflow-hidden rounded-full border-2 border-black bg-black/75 sm:h-6">
                     <div
                       className={`h-full transition-all duration-100 ${
-                        p2Pct > 35 ? 'bg-gradient-to-l from-cyan-400 to-blue-500' : 'bg-gradient-to-l from-red-600 to-orange-500 animate-pulse'
+                        p2Pct > 35 ? 'bg-gradient-to-l from-cyan-400 to-blue-500' : 'animate-pulse bg-gradient-to-l from-red-600 to-orange-500'
                       }`}
                       style={{ width: `${p2Pct}%` }}
                     />
                   </div>
                   <div className="mt-1 flex items-center justify-end gap-2">
-                    <span className={`text-[10px] font-black ${hud.p2.meter >= 100 ? 'text-sku-gold animate-pulse' : 'text-cyan-300'}`}>
+                    <span className={`text-[10px] font-black ${hud.p2.meter >= 100 ? 'animate-pulse text-sku-gold' : 'text-cyan-300'}`}>
                       {hud.p2.meter >= 100 ? 'SUPER READY' : `${Math.round(hud.p2.meter)}%`}
                     </span>
                     <div className="flex h-2.5 flex-1 justify-end overflow-hidden rounded-full border border-black bg-black/75">
                       <div
                         className={`h-full transition-all ${
                           hud.p2.meter >= 100
-                            ? 'bg-gradient-to-l from-pink-500 via-amber-300 to-cyan-300 animate-pulse'
+                            ? 'animate-pulse bg-gradient-to-l from-pink-500 via-amber-300 to-cyan-300'
                             : 'bg-gradient-to-l from-pink-500 to-purple-500'
                         }`}
                         style={{ width: `${hud.p2.meter}%` }}
@@ -350,8 +458,8 @@ export default function FightArena({
             </div>
           </div>
 
-          {/* Center Dramatic Banner (ROUND / FIGHT / SUPER / K.O.) */}
-          {banner && (
+          {/* Center Dramatic Banner */}
+          {banner && !vsIntroActive && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="animate-slam-in text-center">
                 <div
@@ -383,36 +491,46 @@ export default function FightArena({
             </div>
           )}
 
-          {/* Match Over Overlay */}
+          {/* Match Over Overlay with Coins & XP Rewards */}
           {result && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-              <div className="card-arcade animate-slam-in max-w-md w-full border-sku-gold p-6 text-center shadow-glowGold">
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+              <div className="card-arcade w-full max-w-md animate-slam-in border-sku-gold p-6 text-center shadow-glowGold">
                 <div className="text-xs font-bold uppercase tracking-[0.25em] text-cyan-300">
                   Match Complete
                 </div>
-                <div className="mt-2 font-display text-4xl text-sku-gold text-stroke">
+                <div className="mt-1 font-display text-4xl text-sku-gold text-stroke">
                   VICTORY!
                 </div>
-                <div className="mt-4 flex flex-col items-center">
+                <div className="mt-3 flex flex-col items-center">
                   <FighterAvatar fighter={result.winner} size="xl" className="border-sku-gold" />
                   <div className="mt-3 font-display text-2xl text-white">{result.winner.name}</div>
                   <div className="font-telugu text-sm font-bold text-amber-300">
                     "{result.winner.audio?.win?.ttsText || result.winner.catchphrase}"
                   </div>
-                  <div className="mt-2 text-xs font-bold text-white/70">
+                  <div className="mt-1 text-xs font-bold text-white/70">
                     Score: {result.wins[0]} - {result.wins[1]}
                   </div>
+
+                  {rewardInfo && (
+                    <div className="mt-3 flex items-center gap-3 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 text-xs font-black">
+                      <span className="inline-flex items-center gap-1 text-sku-gold">
+                        <Coins className="h-4 w-4" /> +{rewardInfo.earnedCoins} Coins
+                      </span>
+                      <span className="text-cyan-300">+{rewardInfo.earnedXp} XP</span>
+                    </div>
+                  )}
                 </div>
-                <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <div className="mt-5 flex flex-wrap justify-center gap-3">
                   <button
                     onClick={() => {
                       setResult(null);
+                      setRewardInfo(null);
                       onRematch(result);
                     }}
                     className="btn-arcade-gold"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    {mode === 'tournament' ? 'Next Round' : 'Rematch'}
+                    {mode === 'tournament' ? 'Next Stage' : 'Rematch'}
                   </button>
                   <button onClick={onExit} className="btn-arcade-dark">
                     Menu
@@ -424,9 +542,26 @@ export default function FightArena({
         </div>
       </div>
 
+      {/* Live In-Match Anantapur Telugu Taunt Emotes (+8% Hype Meter!) */}
+      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-center gap-1.5 px-3 pb-2">
+        <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/55">
+          <MessageSquare className="h-3 w-3 text-sku-gold" /> Anantapur Taunts (+Meter):
+        </span>
+        {ANANTAPUR_TAUNTS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => engineRef.current?.triggerTaunt(isOnlineGuest ? 1 : 0, t)}
+            className="rounded-lg border border-amber-400/35 bg-sku-panel px-2.5 py-1 font-telugu text-xs font-bold text-amber-300 transition-all hover:border-sku-gold hover:bg-amber-500/15 active:scale-95"
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {/* Mobile Touch Controls */}
       {showTouch && (
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4 px-4 pb-4">
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4 px-4 pb-3">
           <div className="grid grid-cols-3 gap-1.5">
             <div />
             <button
@@ -476,20 +611,20 @@ export default function FightArena({
               onPointerUp={() => setTouchKey('heavy', false)}
               className="touch-pad-btn h-12 rounded-xl border-2 border-black bg-orange-500 px-4 text-xs font-black text-white"
             >
-              KICK
+              TOOL / KICK
             </button>
             <button
               onPointerDown={() => setTouchKey('signature', true)}
               onPointerUp={() => setTouchKey('signature', false)}
               className="touch-pad-btn h-12 rounded-xl border-2 border-black bg-cyan-400 px-4 text-xs font-black text-sku-ink"
             >
-              SIG
+              SKILL
             </button>
             <button
               onPointerDown={() => setTouchKey('super', true)}
               onPointerUp={() => setTouchKey('super', false)}
               className={`touch-pad-btn h-12 rounded-xl border-2 border-black px-4 text-xs font-black text-white ${
-                hud.p1.meter >= 100 ? 'bg-pink-500 animate-pulse shadow-glowGold' : 'bg-pink-900/70'
+                hud.p1.meter >= 100 ? 'animate-pulse bg-pink-500 shadow-glowGold' : 'bg-pink-900/70'
               }`}
             >
               SUPER
@@ -506,19 +641,20 @@ export default function FightArena({
             <span className="font-bold text-sku-gold">P1:</span>
             <span>Move <b>WASD</b>{mode !== 'local' ? ' / Arrows' : ''}</span>
             <span>• Block <b>E</b></span>
-            <span>• Light <b>F</b></span>
-            <span>• Heavy <b>G</b></span>
-            <span>• Sig <b>H</b></span>
+            <span>• Strike <b>F</b></span>
+            <span>• Tool Smash <b>G</b></span>
+            <span>• Elec Skill <b>H</b></span>
             <span>• Super <b>J</b></span>
+            <span>• Taunts <b>1-4</b></span>
           </div>
           {mode === 'local' && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold text-cyan-300">P2:</span>
               <span>Move <b>Arrows</b></span>
               <span>• Block <b>R-Shift</b></span>
-              <span>• Light <b>K</b></span>
-              <span>• Heavy <b>L</b></span>
-              <span>• Sig <b>;</b></span>
+              <span>• Strike <b>K</b></span>
+              <span>• Tool Smash <b>L</b></span>
+              <span>• Skill <b>;</b></span>
               <span>• Super <b>'</b></span>
             </div>
           )}

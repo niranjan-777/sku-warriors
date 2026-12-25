@@ -1,10 +1,21 @@
+import { resolve } from 'path';
+import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+
 export default defineConfig({
-  // Relative base so the app works seamlessly on GitHub Pages (/<repo>/) and custom domains (/)
   base: './',
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        devAdmin: resolve(__dirname, 'dev-admin.html'),
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

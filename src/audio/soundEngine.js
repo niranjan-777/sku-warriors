@@ -155,6 +155,15 @@ class SoundEngine {
         this.playTone(2720, 2580, 0.18, 'sine', 0.12, 0.1);
         this.playNoise(0.22, 0.04, 3400);
         break;
+      case 'electric':
+        this.playNoise(0.18, 0.22, 3800);
+        this.playTone(920, 180, 0.16, 'sawtooth', 0.14, 0);
+        this.playTone(1350, 420, 0.14, 'square', 0.1, 0.05);
+        break;
+      case 'bell':
+        this.playTone(880, 875, 0.55, 'sine', 0.16, 0);
+        this.playTone(1760, 1740, 0.35, 'triangle', 0.08, 0.01);
+        break;
       case 'ui':
         this.playTone(520, 780, 0.06, 'triangle', 0.06);
         break;

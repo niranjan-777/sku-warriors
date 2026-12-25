@@ -641,10 +641,392 @@ function drawPhotoArena(ctx, theme, time, camX) {
   }
 }
 
+function drawIndianSchoolCourtyard(ctx, theme, time, camX) {
+  const px = theme.parallax ? -camX * 0.14 : 0;
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0, theme.skyTop || '#1e3a8a');
+  sky.addColorStop(0.58, theme.skyMid || '#f59e0b');
+  sky.addColorStop(1, theme.skyBottom || '#fde68a');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+  // Warm Anantapur afternoon sun
+  const sunGrad = ctx.createRadialGradient(980 + px * 0.3, 130, 12, 980 + px * 0.3, 130, 175);
+  sunGrad.addColorStop(0, '#fffbeb');
+  sunGrad.addColorStop(0.35, '#fbbf24');
+  sunGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(980 + px * 0.3, 130, 175, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Anantapur dry boulders & hills
+  ctx.fillStyle = '#573d2b';
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.moveTo(-40, 395);
+  ctx.lineTo(180 + px * 0.4, 290);
+  ctx.lineTo(390 + px * 0.4, 350);
+  ctx.lineTo(680 + px * 0.4, 275);
+  ctx.lineTo(950 + px * 0.4, 340);
+  ctx.lineTo(1320, 395);
+  ctx.lineTo(1320, 560);
+  ctx.lineTo(-40, 560);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Big Raw Indian School Neem Tree + Stone Rachabanda on left
+  drawTree(ctx, 130 + px * 0.7, 528, 1.32, false, time, '#2d6a4f');
+  ctx.fillStyle = '#78716c';
+  ctx.fillRect(55 + px * 0.7, 504, 150, 26);
+  ctx.strokeStyle = '#44403c';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(55 + px * 0.7, 504, 150, 26);
+
+  // Indian Flagpole fluttering in the school ground
+  ctx.save();
+  ctx.translate(250 + px * 0.85, 528);
+  ctx.fillStyle = '#d6d3d1';
+  ctx.fillRect(-20, -16, 40, 16);
+  ctx.fillRect(-12, -28, 24, 12);
+  ctx.strokeStyle = '#e7e5e4';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, -28);
+  ctx.lineTo(0, -340);
+  ctx.stroke();
+  const wave = Math.sin(time * 4.5) * 6;
+  const flagBands = ['#ff9933', '#ffffff', '#138808'];
+  flagBands.forEach((col, idx) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(2, -338 + idx * 13);
+    ctx.quadraticCurveTo(34, -338 + idx * 13 + wave, 68, -336 + idx * 13 - wave * 0.5);
+    ctx.lineTo(68, -325 + idx * 13 - wave * 0.5);
+    ctx.quadraticCurveTo(34, -325 + idx * 13 + wave, 2, -325 + idx * 13);
+    ctx.closePath();
+    ctx.fill();
+  });
+  ctx.restore();
+
+  // ZP High School Veranda Building (single-story raw Indian terracotta roof & whitewashed ochre walls)
+  ctx.save();
+  ctx.translate(px, 0);
+  const sLeft = 295;
+  const sWidth = 880;
+  const sTop = 278;
+  const sBottom = 532;
+
+  // Pitched red-oxide Mangalore-tile roof
+  ctx.fillStyle = '#9a3412';
+  ctx.beginPath();
+  ctx.moveTo(sLeft - 32, sTop + 8);
+  ctx.lineTo(sLeft + 25, sTop - 52);
+  ctx.lineTo(sLeft + sWidth - 25, sTop - 52);
+  ctx.lineTo(sLeft + sWidth + 32, sTop + 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#7c2d12';
+  ctx.lineWidth = 3;
+  for (let rx = sLeft - 10; rx < sLeft + sWidth + 15; rx += 22) {
+    ctx.beginPath();
+    ctx.moveTo(rx, sTop + 6);
+    ctx.lineTo(rx + 14, sTop - 48);
+    ctx.stroke();
+  }
+
+  // Yellow & Blue Govt School Signboard with Telugu + English
+  const signW = 560;
+  const signX = sLeft + sWidth / 2 - signW / 2;
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(signX, sTop - 88, signW, 54);
+  ctx.strokeStyle = '#1e3a8a';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(signX, sTop - 88, signW, 54);
+  ctx.fillStyle = '#1e3a8a';
+  ctx.font = '800 20px "Noto Sans Telugu", "Bungee", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(theme.signText || 'జిల్లా పరిషత్ ఉన్నత పాఠశాల • Z.P. HIGH SCHOOL', sLeft + sWidth / 2, sTop - 61);
+  ctx.fillStyle = '#991b1b';
+  ctx.font = '700 11px "Chakra Petch", sans-serif';
+  ctx.fillText(theme.subSignText || 'ANANTAPURAMU • GOVT. SCHOOL COURTYARD', sLeft + sWidth / 2, sTop - 42);
+
+  // Veranda inner wall (whitewash top + red-ochre bottom band)
+  ctx.fillStyle = theme.facadeColor || '#fef3c7';
+  ctx.fillRect(sLeft, sTop + 8, sWidth, sBottom - sTop - 8);
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(sLeft, sBottom - 78, sWidth, 78);
+
+  // Outdoor Green Blackboard + Classroom Green Wooden Doors/Windows
+  const bays = 5;
+  const bayW = sWidth / bays;
+  for (let b = 0; b < bays; b += 1) {
+    const bx = sLeft + b * bayW;
+    if (b === 1) {
+      // Outdoor Chalkboard
+      ctx.fillStyle = '#14532d';
+      ctx.fillRect(bx + 22, sTop + 56, bayW - 44, 86);
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(bx + 22, sTop + 56, bayW - 44, 86);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = '700 13px "Noto Sans Telugu", sans-serif';
+      ctx.fillText('శుభోదయం', bx + bayW / 2, sTop + 88);
+      ctx.fillText('విద్యయే శక్తి', bx + bayW / 2, sTop + 114);
+    } else {
+      // Blue/Green School Door + Barred Window
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(bx + 24, sTop + 66, 48, sBottom - sTop - 66);
+      ctx.strokeStyle = '#1e3a8a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(bx + 24, sTop + 66, 48, sBottom - sTop - 66);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(bx + 88, sTop + 68, 56, 62);
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.strokeRect(bx + 88, sTop + 68, 56, 62);
+    }
+
+    // Veranda Pillar
+    ctx.fillStyle = '#fffbeb';
+    ctx.fillRect(bx - 8, sTop + 8, 18, sBottom - sTop - 8);
+    ctx.fillStyle = '#9a3412';
+    ctx.fillRect(bx - 9, sBottom - 78, 20, 78);
+  }
+
+  // Hanging Brass School Bell on veranda beam!
+  const bellX = sLeft + bayW * 2.5;
+  const bellSwing = Math.sin(time * 2.6) * 0.12;
+  ctx.save();
+  ctx.translate(bellX, sTop + 12);
+  ctx.rotate(bellSwing);
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, 34);
+  ctx.stroke();
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.moveTo(-16, 56);
+  ctx.lineTo(16, 56);
+  ctx.lineTo(10, 34);
+  ctx.lineTo(-10, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Parked Student Bicycles on right end
+  for (let c = 0; c < 3; c += 1) {
+    const cx = sLeft + sWidth - 135 + c * 38;
+    const cy = sBottom - 18;
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+    ctx.arc(cx + 28, cy, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = c % 2 === 0 ? '#dc2626' : '#16a34a';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + 14, cy - 18);
+    ctx.lineTo(cx + 28, cy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (theme.crowd !== false) {
+    drawStudentCrowd(ctx, 542, time, '#fbbf24', theme.intensity ?? 0.75);
+  }
+
+  // Dusty Red-Earth Indian School Ground
+  const groundGrad = ctx.createLinearGradient(0, 532, 0, ARENA_HEIGHT);
+  groundGrad.addColorStop(0, '#9a5b3c');
+  groundGrad.addColorStop(1, '#3b2116');
+  ctx.fillStyle = groundGrad;
+  ctx.fillRect(0, 532, ARENA_WIDTH, ARENA_HEIGHT - 532);
+
+  // White lime-powder Kabaddi/Kho-Kho court lines
+  ctx.strokeStyle = 'rgba(255, 250, 240, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(120, 560, ARENA_WIDTH - 240, 125);
+}
+
+function drawTransformerYard(ctx, theme, time, camX) {
+  const px = theme.parallax ? -camX * 0.14 : 0;
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0, theme.skyTop || '#090d1e');
+  sky.addColorStop(0.55, theme.skyMid || '#1e293b');
+  sky.addColorStop(1, theme.skyBottom || '#0284c7');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+  // Overhead High-Tension Transmission Pylons & Power Cables
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
+  ctx.lineWidth = 2.5;
+  [180, 1100].forEach((tx) => {
+    const x = tx + px * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 38, 420);
+    ctx.lineTo(x - 12, 95);
+    ctx.lineTo(x + 12, 95);
+    ctx.lineTo(x + 38, 420);
+    ctx.moveTo(x - 58, 145);
+    ctx.lineTo(x + 58, 145);
+    ctx.moveTo(x - 48, 205);
+    ctx.lineTo(x + 48, 205);
+    ctx.stroke();
+  });
+
+  // 3-Phase Overhead Lines
+  [145, 175, 205].forEach((ly, idx) => {
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, ly);
+    ctx.quadraticCurveTo(ARENA_WIDTH / 2 + px * 0.4, ly + 44, ARENA_WIDTH, ly);
+    ctx.stroke();
+
+    // Travelling high-voltage electric pulse along wire
+    const pulseX = ((time * (260 + idx * 70) + idx * 350) % ARENA_WIDTH);
+    ctx.fillStyle = '#00f5d4';
+    ctx.beginPath();
+    ctx.arc(pulseX, ly + 22, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+
+  // EEE Power Lab & 11kV Transformer Yard Structures
+  ctx.save();
+  ctx.translate(px, 0);
+
+  // Main EEE Workshop Building Shell
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(110, 225, 1060, 307);
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(110, 225, 1060, 307);
+
+  // Hazard Stripe Banner
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(320, 162, 640, 56);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(320, 162, 640, 56);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '900 23px "Bungee", "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(theme.signText || 'EEE POWER LAB & 11kV SUBSTATION', 640, 190);
+  ctx.fillStyle = '#991b1b';
+  ctx.font = '800 11px "Noto Sans Telugu", "Chakra Petch", sans-serif';
+  ctx.fillText(theme.subSignText || '⚡ DANGER 11,000V • అపాయం 440V/11kV • SKUCET ANANTAPUR', 640, 209);
+
+  // Giant 11kV Distribution Transformer on Left-Center
+  const trX = 210;
+  const trY = 330;
+  // Conservator drum on top
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(trX + 30, trY - 52, 140, 34);
+  // 3 Ceramic HV Bushings
+  [trX + 48, trX + 100, trX + 152].forEach((bx, bIdx) => {
+    ctx.fillStyle = '#92400e';
+    for (let d = 0; d < 4; d += 1) {
+      ctx.beginPath();
+      ctx.ellipse(bx, trY - 62 - d * 11, 12, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Live Arc Flash between bushings!
+    if (Math.sin(time * 9 + bIdx * 2) > 0.65) {
+      ctx.strokeStyle = '#00f5d4';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bx, trY - 102);
+      ctx.lineTo(bx + 18, trY - 118);
+      ctx.lineTo(bx + 36, trY - 98);
+      ctx.stroke();
+    }
+  });
+  // Main Transformer Tank + Cooling Radiator Fins
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(trX, trY, 210, 195);
+  ctx.fillStyle = '#64748b';
+  for (let fin = 0; fin < 9; fin += 1) {
+    ctx.fillRect(trX + 16 + fin * 21, trY + 18, 11, 155);
+  }
+  // Danger 11kV Skull/Bolt Sign
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(trX + 62, trY + 68, 86, 46);
+  ctx.fillStyle = '#dc2626';
+  ctx.font = '900 13px "Chakra Petch", sans-serif';
+  ctx.fillText('⚡ 11,000V', trX + 105, trY + 95);
+
+  // 3-Phase Switchgear & Busbar Control Panels on Right
+  for (let p = 0; p < 3; p += 1) {
+    const px0 = 640 + p * 160;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(px0, 295, 142, 230);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(px0, 295, 142, 230);
+
+    // R-Y-B 3-Phase Indicator Lamps
+    ['#ef4444', '#facc15', '#3b82f6'].forEach((lampCol, lIdx) => {
+      const blink = 0.55 + 0.45 * Math.sin(time * 6 + p + lIdx);
+      ctx.fillStyle = lampCol;
+      ctx.globalAlpha = blink;
+      ctx.beginPath();
+      ctx.arc(px0 + 36 + lIdx * 34, 326, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+
+    // Analog Voltmeter / Ammeter Dial
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(px0 + 26, 352, 90, 48);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    const needleAng = -Math.PI * 0.75 + Math.abs(Math.sin(time * 3 + p)) * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(px0 + 71, 394);
+    ctx.lineTo(px0 + 71 + Math.cos(needleAng) * 32, 394 + Math.sin(needleAng) * 32);
+    ctx.stroke();
+
+    // MCB Breaker Handle
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(px0 + 45, 424, 52, 68);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(px0 + 58, 442, 26, 16);
+  }
+  ctx.restore();
+
+  if (theme.crowd !== false) {
+    drawStudentCrowd(ctx, 542, time, '#00f5d4', theme.intensity ?? 0.8);
+  }
+
+  // Industrial Concrete Workshop Floor
+  const floorGrad = ctx.createLinearGradient(0, 532, 0, ARENA_HEIGHT);
+  floorGrad.addColorStop(0, '#334155');
+  floorGrad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(0, 532, ARENA_WIDTH, ARENA_HEIGHT - 532);
+
+  // Yellow/Black Hazard Caution Curb
+  for (let hx = 0; hx < ARENA_WIDTH; hx += 36) {
+    ctx.fillStyle = (hx / 36) % 2 === 0 ? '#eab308' : '#0f172a';
+    ctx.fillRect(hx, 532, 36, 12);
+  }
+}
+
 export function renderArenaBackground(ctx, theme, time, camX = 0) {
   if (!theme) return;
   if (theme.photoUrl) {
     drawPhotoArena(ctx, theme, time, camX);
+  } else if (theme.blockPreset === 'indian-school') {
+    drawIndianSchoolCourtyard(ctx, theme, time, camX);
+  } else if (theme.blockPreset === 'transformer-yard') {
+    drawTransformerYard(ctx, theme, time, camX);
   } else {
     drawSkucetBlock(ctx, theme, time, camX);
   }

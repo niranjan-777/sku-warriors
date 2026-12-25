@@ -27,11 +27,14 @@ function getSharedPortraitRenderer() {
 function getAvatarSignature(f) {
   return [
     f.id,
+    f.gender,
     f.build,
     f.heightScale,
     f.faceShape,
     f.hairStyle,
     f.facialHair,
+    f.bindi,
+    f.jhumkas,
     f.eyeColor,
     f.skinColor,
     f.hairColor,
@@ -41,13 +44,12 @@ function getAvatarSignature(f) {
     f.outfit,
     f.accessory,
     f.prop,
+    f.usePhotoCaricature,
+    (f.caricatureTexUrl || '').slice(-32),
   ].join('|');
 }
 
-function render3DBustPortrait(fighter) {
-  const sig = getAvatarSignature(fighter);
-  if (portraitCache.has(sig)) return portraitCache.get(sig);
-
+function render3DBustPortraitSync(fighter) {
   try {
     const renderer = getSharedPortraitRenderer();
     if (!renderer) return '';
@@ -55,7 +57,7 @@ function render3DBustPortrait(fighter) {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
     const hScale = Number(fighter.heightScale) || 1.0;
-    camera.position.set(0.18, 1.54 * hScale, 1.32);
+    camera.position.set(0.16, 1.54 * hScale, 1.32);
     camera.lookAt(0, 1.48 * hScale, 0);
 
     scene.add(new THREE.HemisphereLight('#fff7ed', '#1e1b4b', 1.35));
@@ -67,14 +69,12 @@ function render3DBustPortrait(fighter) {
     scene.add(rim);
 
     const rig = createAvatar3DRig({ ...fighter, glbUrl: '' });
-    rig.root.rotation.y = 0.24;
+    rig.root.rotation.y = 0.22;
     animateAvatar3DRig(rig, 'idle', 0.2, { instant: true });
     scene.add(rig.root);
 
     renderer.render(scene, camera);
-    const dataUrl = renderer.domElement.toDataURL('image/png');
-    portraitCache.set(sig, dataUrl);
-    return dataUrl;
+    return renderer.domElement.toDataURL('image/png');
   } catch {
     return '';
   }
@@ -84,9 +84,32 @@ export default function FighterAvatar({ fighter, size = 'md', className = '' }) 
   const [portraitUrl, setPortraitUrl] = useState('');
 
   useEffect(() => {
-    if (!fighter) return;
-    const url = render3DBustPortrait(fighter);
-    setPortraitUrl(url);
+    if (!fighter) return undefined;
+    const sig = getAvatarSignature(fighter);
+    if (portraitCache.has(sig)) {
+      setPortraitUrl(portraitCache.get(sig));
+      return undefined;
+    }
+
+    if (fighter.usePhotoCaricature && fighter.caricatureTexUrl) {
+      const img = new Image();
+      img.onload = () => {
+        const url = render3DBustPortraitSync(fighter);
+        if (url) {
+          portraitCache.set(sig, url);
+          setPortraitUrl(url);
+        }
+      };
+      img.src = fighter.caricatureTexUrl;
+      return undefined;
+    }
+
+    const url = render3DBustPortraitSync(fighter);
+    if (url) {
+      portraitCache.set(sig, url);
+      setPortraitUrl(url);
+    }
+    return undefined;
   }, [fighter]);
 
   if (!fighter) return null;
@@ -109,7 +132,7 @@ export default function FighterAvatar({ fighter, size = 'md', className = '' }) 
         <img
           src={portraitUrl}
           alt={fighter.name}
-          className="h-full w-full object-cover scale-110"
+          className="h-full w-full scale-110 object-cover"
         />
       )}
     </div>

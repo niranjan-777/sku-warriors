@@ -1,5 +1,6 @@
 import React from 'react';
-import { Flame, Home, Trophy, Wifi, Volume2, VolumeX, ShieldAlert } from 'lucide-react';
+import { Flame, Home, Trophy, Wifi, Volume2, VolumeX, Coins } from 'lucide-react';
+import { getRankForXp } from '../data/storage';
 
 export default function Navbar({
   view,
@@ -8,7 +9,7 @@ export default function Navbar({
   sfxEnabled,
   onToggleSound,
   roomCode,
-  isDevUnlocked = false,
+  playerProfile,
 }) {
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
@@ -16,6 +17,8 @@ export default function Navbar({
     { id: 'tournament', label: 'Story / Tourney', icon: Trophy },
     { id: 'online', label: 'Online Room', icon: Wifi },
   ];
+
+  const { current: rank } = getRankForXp(playerProfile?.xp || 0);
 
   return (
     <header className="sticky top-0 z-40 border-b-2 border-white/10 bg-sku-ink/90 backdrop-blur-md">
@@ -33,12 +36,12 @@ export default function Navbar({
               {gameTitle || 'SKU WARRIORS'}
             </div>
             <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-300/90">
-              SKUCET • 3D SHOWDOWN
+              ANANTAPUR • 3D SHOWDOWN
             </div>
           </div>
         </button>
 
-        {/* Public Player Navigation (Developer Studio is hidden on its own /#/dev-studio route!) */}
+        {/* Navigation + Rank + Coins */}
         <nav className="flex flex-wrap items-center gap-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -59,24 +62,22 @@ export default function Navbar({
             );
           })}
 
-          {isDevUnlocked && (
-            <button
-              onClick={() => onNavigate('dev-studio')}
-              className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-bold uppercase tracking-wider ${
-                view === 'dev-studio'
-                  ? 'border-black bg-cyan-400 text-sku-ink shadow-arcade-sm'
-                  : 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
-              }`}
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Dev Studio</span>
-            </button>
+          {playerProfile && (
+            <div className="hidden items-center gap-2 rounded-xl border-2 border-amber-400/35 bg-sku-panel px-2.5 py-1 text-xs font-bold md:inline-flex">
+              <span title={`XP: ${playerProfile.xp}`} className="text-cyan-300">
+                {rank.icon} {rank.title}
+              </span>
+              <span className="text-white/25">|</span>
+              <span className="inline-flex items-center gap-1 text-sku-gold">
+                <Coins className="h-3.5 w-3.5" /> {playerProfile.coins}
+              </span>
+            </div>
           )}
 
           {roomCode && (
             <button
               onClick={() => onNavigate('online')}
-              className="hidden items-center gap-1.5 rounded-xl border-2 border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1.5 text-xs font-bold text-emerald-200 md:inline-flex"
+              className="hidden items-center gap-1.5 rounded-xl border-2 border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1.5 text-xs font-bold text-emerald-200 lg:inline-flex"
             >
               <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
               {roomCode}

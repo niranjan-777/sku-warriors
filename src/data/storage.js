@@ -1,7 +1,9 @@
 import { INITIAL_CMS_DATA } from './defaults';
+import { CAMPUS_RANKS } from '../game/types';
 
-const STORAGE_KEY = 'sku_warriors_cms_v2';
+const STORAGE_KEY = 'sku_warriors_cms_v3';
 const DEV_SESSION_KEY = 'sku_warriors_dev_unlocked';
+const PROFILE_KEY = 'sku_warriors_player_profile_v1';
 
 export function normalizeCmsData(parsed) {
   if (!parsed || typeof parsed !== 'object') return structuredClone(INITIAL_CMS_DATA);
@@ -9,12 +11,11 @@ export function normalizeCmsData(parsed) {
     ? parsed.fighters.map((f, idx) => ({
         ...(INITIAL_CMS_DATA.fighters[idx % INITIAL_CMS_DATA.fighters.length] || INITIAL_CMS_DATA.fighters[0]),
         ...f,
-        photoUrl: '', // 3D FightKaro-style sculpted avatars only (no pasted 2D photo faces)
       }))
     : structuredClone(INITIAL_CMS_DATA.fighters);
 
   return {
-    version: 2,
+    version: 3,
     settings: { ...INITIAL_CMS_DATA.settings, ...(parsed.settings || {}) },
     referee: {
       ...structuredClone(INITIAL_CMS_DATA.referee),
@@ -48,10 +49,6 @@ export function loadCmsData() {
   }
 }
 
-/**
- * Loads published `public/game-data.json` if the developer committed one to GitHub,
- * unless local developer draft overrides exist in localStorage.
- */
 export async function fetchPublishedGameData() {
   try {
     if (localStorage.getItem(STORAGE_KEY)) return null;
@@ -65,6 +62,15 @@ export async function fetchPublishedGameData() {
   }
 }
 
+export function getCmsPayloadSizeKB(data) {
+  try {
+    const bytes = new Blob([JSON.stringify(data)]).size;
+    return Math.round((bytes / 1024) * 10) / 10;
+  } catch {
+    return 0;
+  }
+}
+
 export function saveCmsData(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -73,7 +79,7 @@ export function saveCmsData(data) {
     console.error('Failed to save CMS data:', err);
     return {
       ok: false,
-      error: 'Browser storage is full. Use smaller background/audio files or export game-data.json.',
+      error: 'Browser storage quota reached. Export game-data.json or remove heavy raw audio clips.',
     };
   }
 }
@@ -88,13 +94,7 @@ export function resetCmsData() {
 }
 
 export function exportCmsJson(data, filename = 'game-data.json') {
-  const cleanPayload = {
-    ...data,
-    settings: {
-      ...data.settings,
-    },
-  };
-  const blob = new Blob([JSON.stringify(cleanPayload, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -103,6 +103,76 @@ export function exportCmsJson(data, filename = 'game-data.json') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// ================= PLAYER PROGRESSION (COINS, XP, RANKS, SUPER STYLES) =================
+const DEFAULT_PROFILE = {
+  coins: 200,
+  xp: 0,
+  wins: 0,
+  matches: 0,
+  streak: 0,
+  unlockedStyles: ['style-default'],
+  equippedStyleId: 'style-default',
+  completedMuddas: [],
+};
+
+export function loadPlayerProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (!raw) return { ...DEFAULT_PROFILE };
+    const p = JSON.parse(raw);
+    return {
+      ...DEFAULT_PROFILE,
+      ...p,
+      unlockedStyles: Array.isArray(p.unlockedStyles) ? p.unlockedStyles : ['style-default'],
+      completedMuddas: Array.isArray(p.completedMuddas) ? p.completedMuddas : [],
+    };
+  } catch {
+    return { ...DEFAULT_PROFILE };
+  }
+}
+
+export function savePlayerProfile(profile) {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore
+  }
+  return profile;
+}
+
+export function getRankForXp(xp = 0) {
+  let current = CAMPUS_RANKS[0];
+  let next = null;
+  for (let i = 0; i < CAMPUS_RANKS.length; i += 1) {
+    if (xp >= CAMPUS_RANKS[i].minXp) {
+      current = CAMPUS_RANKS[i];
+      next = CAMPUS_RANKS[i + 1] || null;
+    }
+  }
+  return { current, next };
+}
+
+export function recordMatchOutcome(profile, { won, bonusCoins = 0, muddaId = null }) {
+  const earnedCoins = (won ? 75 : 25) + (won ? bonusCoins : 0);
+  const earnedXp = won ? 95 : 30;
+  const completedMuddas = muddaId && won && !profile.completedMuddas.includes(muddaId)
+    ? [...profile.completedMuddas, muddaId]
+    : profile.completedMuddas;
+
+  const updated = {
+    ...profile,
+    coins: profile.coins + earnedCoins,
+    xp: profile.xp + earnedXp,
+    wins: profile.wins + (won ? 1 : 0),
+    matches: profile.matches + 1,
+    streak: won ? profile.streak + 1 : 0,
+    completedMuddas,
+  };
+  savePlayerProfile(updated);
+  return { updated, earnedCoins, earnedXp };
+}
+
+// ================= DEVELOPER AUTH =================
 export function isDevSessionUnlocked() {
   try {
     return sessionStorage.getItem(DEV_SESSION_KEY) === '1';
@@ -133,7 +203,7 @@ export function lockDevSession() {
   }
 }
 
-export function compressImageFile(file, maxWidth = 1024, maxHeight = 576, quality = 0.82) {
+export function compressImageFile(file, maxWidth = 960, maxHeight = 540, quality = 0.78) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read image file'));
@@ -159,8 +229,8 @@ export function compressImageFile(file, maxWidth = 1024, maxHeight = 576, qualit
 
 export function readAudioFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
-    if (file.size > 2.2 * 1024 * 1024) {
-      reject(new Error('Audio clip should be under 2.2 MB for smooth browser storage & room sync.'));
+    if (file.size > 1.5 * 1024 * 1024) {
+      reject(new Error('Keep audio clips under 1.5 MB so your custom roster stays fast & compact.'));
       return;
     }
     const reader = new FileReader();

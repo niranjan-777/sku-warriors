@@ -3,6 +3,7 @@ import { Flame, Volume2, Users, Cpu, ArrowLeft, Sparkles } from 'lucide-react';
 import FighterAvatar from './FighterAvatar';
 import ArenaPreviewCanvas from './ArenaPreviewCanvas';
 import { soundEngine } from '../audio/soundEngine';
+import { PROP_OPTIONS } from '../game/types';
 
 function StatBar({ label, value, color }) {
   return (
@@ -34,6 +35,7 @@ export default function SelectScreen({
   const theme = cms.themes.find((t) => t.id === themeId) || cms.themes[0];
 
   const getMoveName = (id) => cms.moves.find((m) => m.id === id)?.name || 'Custom Move';
+  const getPropName = (id) => PROP_OPTIONS.find((p) => p.id === id)?.label || 'Bare Hands';
 
   const pickFighter = (fighter) => {
     soundEngine.playSfx('ui');
@@ -129,7 +131,8 @@ export default function SelectScreen({
             <StatBar label="DEF" value={p1.stats?.defense || 75} color="bg-amber-400" />
           </div>
           <div className="mt-3 rounded-xl border border-white/10 bg-sku-ink/70 p-2 text-[11px]">
-            <div className="text-white/60">Sig: <span className="font-bold text-cyan-300">{getMoveName(p1.signatureMoveId)}</span></div>
+            <div className="text-white/60">Tool: <span className="font-bold text-amber-300">{getPropName(p1.prop)}</span></div>
+            <div className="text-white/60">Skill: <span className="font-bold text-cyan-300">{getMoveName(p1.signatureMoveId)}</span></div>
             <div className="text-white/60">Super: <span className="font-bold text-sku-gold">{getMoveName(p1.superMoveId)}</span></div>
           </div>
         </div>
@@ -205,7 +208,8 @@ export default function SelectScreen({
             <StatBar label="DEF" value={p2.stats?.defense || 75} color="bg-amber-400" />
           </div>
           <div className="mt-3 rounded-xl border border-white/10 bg-sku-ink/70 p-2 text-[11px]">
-            <div className="text-white/60">Sig: <span className="font-bold text-cyan-300">{getMoveName(p2.signatureMoveId)}</span></div>
+            <div className="text-white/60">Tool: <span className="font-bold text-amber-300">{getPropName(p2.prop)}</span></div>
+            <div className="text-white/60">Skill: <span className="font-bold text-cyan-300">{getMoveName(p2.signatureMoveId)}</span></div>
             <div className="text-white/60">Super: <span className="font-bold text-sku-gold">{getMoveName(p2.superMoveId)}</span></div>
           </div>
         </div>

@@ -5,29 +5,22 @@ import SelectScreen from './components/SelectScreen';
 import FightArena from './components/FightArena';
 import TournamentScreen from './components/TournamentScreen';
 import OnlineLobby from './components/OnlineLobby';
-import CmsStudio from './components/CmsStudio';
-import DevStudioGate from './components/DevStudioGate';
 import {
   loadCmsData,
   saveCmsData,
-  resetCmsData,
   fetchPublishedGameData,
-  isDevSessionUnlocked,
-  lockDevSession,
+  loadPlayerProfile,
+  savePlayerProfile,
+  recordMatchOutcome,
 } from './data/storage';
 import { soundEngine } from './audio/soundEngine';
 
-function isDevHash(hash) {
-  return hash === '#/dev-studio' || hash === '#/cms' || hash === '#/admin';
-}
-
 export default function App() {
   const [cms, setCms] = useState(() => loadCmsData());
-  const [devUnlocked, setDevUnlocked] = useState(() => isDevSessionUnlocked());
+  const [playerProfile, setPlayerProfile] = useState(() => loadPlayerProfile());
   const [view, setView] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('room')) return 'online';
-    if (isDevHash(window.location.hash)) return 'dev-studio';
     return 'home';
   });
   const [selectInitialMode, setSelectInitialMode] = useState('ai');
@@ -38,7 +31,6 @@ export default function App() {
   const socketRef = useRef(null);
 
   useEffect(() => {
-    // Load published public/game-data.json if present on GitHub Pages
     fetchPublishedGameData().then((published) => {
       if (published) setCms(published);
     });
@@ -46,44 +38,12 @@ export default function App() {
 
   useEffect(() => {
     soundEngine.applySettings(cms.settings);
-    document.title = `${cms.settings.gameTitle || 'SKU WARRIORS'} — SKUCET 3D Fighter`;
+    document.title = `${cms.settings.gameTitle || 'SKU WARRIORS'} — Anantapur 3D Showdown`;
   }, [cms.settings]);
-
-  useEffect(() => {
-    const onHash = () => {
-      if (isDevHash(window.location.hash)) {
-        setView('dev-studio');
-      }
-    };
-    // Hidden developer hotkey: Ctrl + Shift + D opens /#/dev-studio gate
-    const onKey = (e) => {
-      if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
-        e.preventDefault();
-        window.location.hash = '#/dev-studio';
-        setView('dev-studio');
-      }
-    };
-    window.addEventListener('hashchange', onHash);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('hashchange', onHash);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, []);
-
-  const handleUpdateCms = (next) => {
-    setCms(next);
-    return saveCmsData(next);
-  };
-
-  const handleResetCms = () => {
-    const fresh = resetCmsData();
-    setCms(fresh);
-  };
 
   const handleToggleSound = () => {
     const nextEnabled = !cms.settings.sfxEnabled;
-    handleUpdateCms({
+    const next = {
       ...cms,
       settings: {
         ...cms.settings,
@@ -91,7 +51,51 @@ export default function App() {
         musicEnabled: nextEnabled,
         ttsEnabled: nextEnabled,
       },
+    };
+    setCms(next);
+    saveCmsData(next);
+  };
+
+  const handleUnlockOrEquipStyle = (styleObj) => {
+    soundEngine.playSfx('ui');
+    if (playerProfile.unlockedStyles.includes(styleObj.id)) {
+      const next = { ...playerProfile, equippedStyleId: styleObj.id };
+      setPlayerProfile(savePlayerProfile(next));
+      return;
+    }
+    if (playerProfile.coins >= styleObj.cost) {
+      const next = {
+        ...playerProfile,
+        coins: playerProfile.coins - styleObj.cost,
+        unlockedStyles: [...playerProfile.unlockedStyles, styleObj.id],
+        equippedStyleId: styleObj.id,
+      };
+      setPlayerProfile(savePlayerProfile(next));
+    }
+  };
+
+  const handleAwardMatch = (outcome) => {
+    const { updated, earnedCoins, earnedXp } = recordMatchOutcome(playerProfile, outcome);
+    setPlayerProfile(updated);
+    return { earnedCoins, earnedXp };
+  };
+
+  const handleLaunchDailyMudda = (mudda) => {
+    soundEngine.playSfx('ui');
+    const p1 = cms.fighters[0];
+    const p2 = cms.fighters.find((f) => f.id === mudda.opponentId) || cms.fighters[1] || cms.fighters[0];
+    const theme = cms.themes.find((t) => t.id === mudda.themeId) || cms.themes[0];
+    setMatchConfig({
+      p1,
+      p2,
+      theme,
+      mode: 'daily_mudda',
+      aiDifficulty: mudda.aiDifficulty || 'hard',
+      modifiers: mudda.modifiers,
+      mudda,
     });
+    setMatchKey((k) => k + 1);
+    setView('fight');
   };
 
   const handleStartQuickMode = (mode) => {
@@ -143,6 +147,8 @@ export default function App() {
       setView('online');
     } else if (matchConfig?.mode === 'tournament') {
       setView('tournament');
+    } else if (matchConfig?.mode === 'daily_mudda') {
+      setView('home');
     } else {
       setView('select');
     }
@@ -150,11 +156,6 @@ export default function App() {
 
   const navigate = (nextView) => {
     soundEngine.playSfx('ui');
-    if (nextView === 'dev-studio') {
-      window.location.hash = '#/dev-studio';
-    } else if (isDevHash(window.location.hash)) {
-      window.location.hash = '';
-    }
     setView(nextView);
   };
 
@@ -167,13 +168,16 @@ export default function App() {
         sfxEnabled={cms.settings.sfxEnabled}
         onToggleSound={handleToggleSound}
         roomCode={activeRoom?.id}
-        isDevUnlocked={devUnlocked}
+        playerProfile={playerProfile}
       />
 
       <main className="flex-1">
         {view === 'home' && (
           <HomeScreen
             cms={cms}
+            playerProfile={playerProfile}
+            onUnlockOrEquipStyle={handleUnlockOrEquipStyle}
+            onLaunchDailyMudda={handleLaunchDailyMudda}
             onStartQuickMode={handleStartQuickMode}
             onNavigate={navigate}
           />
@@ -212,33 +216,13 @@ export default function App() {
           />
         )}
 
-        {view === 'dev-studio' && (
-          devUnlocked ? (
-            <CmsStudio
-              cms={cms}
-              onUpdateCms={handleUpdateCms}
-              onResetCms={handleResetCms}
-              onLockDev={() => {
-                lockDevSession();
-                setDevUnlocked(false);
-                navigate('home');
-              }}
-              onBack={() => navigate('home')}
-            />
-          ) : (
-            <DevStudioGate
-              expectedPasscode={cms.settings.devPasscode || 'SKU777'}
-              onUnlocked={() => setDevUnlocked(true)}
-              onBack={() => navigate('home')}
-            />
-          )
-        )}
-
         {view === 'fight' && matchConfig && (
           <FightArena
             key={matchKey}
             cms={cms}
             matchConfig={matchConfig}
+            playerProfile={playerProfile}
+            onAwardMatch={handleAwardMatch}
             socket={socketRef.current}
             roomCode={activeRoom?.id}
             onExit={handleExitFight}
