@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #0d0b14;
+    font-family: 'Chakra Petch', 'Noto Sans Telugu', system-ui, sans-serif;
+  }
+
+  /* Custom sleek scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #120f1e;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #3e3163;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #ffb703;
+  }
+}
+
+.bg-halftone {
+  background-image: radial-gradient(rgba(255, 183, 3, 0.14) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.bg-grid-arcade {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.btn-arcade {
+  @apply inline-flex items-center justify-center gap-2 font-bold uppercase tracking-wider px-5 py-2.5 rounded-xl border-2 border-black transition-all active:translate-y-1 active:shadow-none select-none;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.85);
+}
+
+.btn-arcade-gold {
+  @apply btn-arcade bg-gradient-to-b from-amber-300 to-amber-500 text-sku-ink hover:from-amber-200 hover:to-amber-400;
+}
+
+.btn-arcade-oxide {
+  @apply btn-arcade bg-gradient-to-b from-red-500 to-sku-oxide text-white hover:from-red-400 hover:to-red-600;
+}
+
+.btn-arcade-cyan {
+  @apply btn-arcade bg-gradient-to-b from-teal-300 to-cyan-500 text-sku-ink hover:from-teal-200 hover:to-cyan-400;
+}
+
+.btn-arcade-dark {
+  @apply btn-arcade bg-sku-card text-white border-white/15 hover:bg-[#2c2444] hover:border-sku-gold/60;
+}
+
+.card-arcade {
+  @apply bg-sku-panel/90 border-2 border-white/10 rounded-2xl backdrop-blur-sm;
+  box-shadow: 0 8px 0 rgba(0, 0, 0, 0.45);
+}
+
+.text-stroke {
+  -webkit-text-stroke: 2px #000;
+  paint-order: stroke fill;
+}
+
+.text-stroke-lg {
+  -webkit-text-stroke: 5px #000;
+  paint-order: stroke fill;
+}
+
+.skew-badge {
+  transform: skewX(-10deg);
+}
+.skew-badge > * {
+  transform: skewX(10deg);
+}
+
+/* Mobile touch buttons prevent accidental text selection/zoom */
+.touch-pad-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
